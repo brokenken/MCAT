@@ -29,6 +29,22 @@ ApplicationWindow {
         title: "Выберите цвет"
         onAccepted: appearance[field] = selectedColor
     }
+    Component.onCompleted: Qt.callLater(function() {
+        updater.check(appearance.repository.trim() || releaseRepository)
+    })
+    Connections {
+        target: updater
+        function onAvailable() { updatePrompt.open() }
+    }
+    Dialog {
+        id: updatePrompt
+        anchors.centerIn: parent
+        modal: true
+        title: "Доступно обновление " + updater.version
+        standardButtons: Dialog.Yes | Dialog.No
+        Label { text: "Скачать обновление MCAT?" }
+        onAccepted: { win.tab = 2; updater.download() }
+    }
     property int tab: 0
     onClosing: function(event) { if (!mcat.android) mcat.stop() }
     header: ToolBar {
@@ -146,65 +162,31 @@ ApplicationWindow {
                             id: repo
                             Layout.fillWidth:true
                             placeholderText: "GitHub: владелец/репозиторий"
-                            text: appearance.repository
-                            onEditingFinished: appearance.repository = text.trim()
-                            onTextEdited: { releaseLink.visible = false; updateStatus.text = "" }
-                            enabled: !checker.running
-                        }
-                        Button {
-                            text: checker.running ? "Проверка…" : "Проверить обновления"
-                            enabled: !checker.running && /^[a-z0-9-]+\/[a-z0-9_.-]+$/i.test(repo.text.trim())
-                            onClicked: checker.check(repo.text.trim())
-                        }
-                        Small { id: updateStatus; Layout.fillWidth: true }
-                        Button {
-                            id: releaseLink
-                            property string address
-                            visible:false; text:"Открыть релиз"
-                            onClicked: Qt.openUrlExternally(address)
-                        }
-                        Timer {
-                            id: checker
-                            interval:15000
-                            property var pending
-                            onTriggered: {
-                                const old = pending
-                                pending = null
-                                if (old) old.abort()
-                                updateStatus.text = "GitHub не ответил за 15 секунд"
-                            }
-                            function check(repository) {
-                                releaseLink.visible = false
-                                updateStatus.text = "Запрашиваем последний релиз…"
-                                const xhr = new XMLHttpRequest()
-                                pending = xhr
-                                start()
-                                xhr.onreadystatechange = function() {
-                                    if (xhr.readyState !== XMLHttpRequest.DONE || pending !== xhr) return
-                                    stop()
-                                    pending = null
-                                    if (xhr.status !== 200) {
-                                        updateStatus.text = xhr.status === 404 ? "Публичный релиз не найден" : "Ошибка запроса GitHub (" + xhr.status + ")"
-                                        return
-                                    }
-                                    try {
-                                        const tag = JSON.parse(xhr.responseText).tag_name
-                                        const match = /^v?(\d+)\.(\d+)\.(\d+)$/.exec(tag)
-                                        if (!match) throw Error()
-                                        const local = Qt.application.version.split(".")
-                                        let newer = false
-                                        for (let i=0; i<3; ++i) {
-                                            const diff = Number(match[i+1]) - Number(local[i])
-                                            if (diff !== 0) { newer = diff > 0; break }
-                                        }
-                                        updateStatus.text = newer ? "Доступно обновление " + tag : "Установлена актуальная версия"
-                                        releaseLink.address = "https://github.com/" + repository + "/releases/tag/" + encodeURIComponent(tag)
-                                        releaseLink.visible = newer
-                                    } catch (_) { updateStatus.text = "Не удалось определить версию релиза" }
+                            text: appearance.repository || releaseRepository
+                            onEditingFinished: {
+                                const source = text.trim() || releaseRepository
+                                if (source !== appearance.repository) {
+                                    appearance.repository = source
+                                    updater.check(source)
                                 }
-                                xhr.open("GET", "https://api.github.com/repos/" + repository + "/releases/latest")
-                                xhr.send()
                             }
+                            enabled: !updater.busy
+                        }
+                        Button {
+                            text: "Проверить обновления"
+                            enabled: !updater.busy
+                            onClicked: updater.check(repo.text.trim() || releaseRepository)
+                        }
+                        Small { text: updater.status; Layout.fillWidth: true }
+                        Button {
+                            visible: updater.version.length > 0
+                            text: updater.ready ? "Установить " + updater.version : "Скачать " + updater.version
+                            enabled: !updater.busy && (!updater.ready || !mcat.busy)
+                            onClicked: updater.ready ? updater.install() : updater.download()
+                        }
+                        Small {
+                            visible: updater.ready && mcat.busy
+                            text: "Отключите VPN перед установкой."
                         }
                     }
                 }

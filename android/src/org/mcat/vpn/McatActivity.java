@@ -108,6 +108,35 @@ public class McatActivity extends QtActivity {
         });
     }
 
+    public static String updateDirectory() {
+        McatActivity activity = instance;
+        return activity == null ? "" : new java.io.File(activity.getCacheDir(), "updates").getPath();
+    }
+
+    public static String installUpdate(String path) {
+        McatActivity activity = instance;
+        if (activity == null) return "Откройте MCAT и повторите установку";
+        try {
+            PackageManager manager = activity.getPackageManager();
+            android.content.pm.PackageInfo apk = manager.getPackageArchiveInfo(path, 0);
+            if (apk == null || !activity.getPackageName().equals(apk.packageName))
+                return "Пакет не принадлежит MCAT";
+            if (!manager.canRequestPackageInstalls()) {
+                activity.startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    android.net.Uri.parse("package:" + activity.getPackageName())));
+                return "Разрешите установку из MCAT, вернитесь и нажмите «Установить»";
+            }
+            android.net.Uri uri = UpdateProvider.getUriForFile(activity,
+                activity.getPackageName() + ".updates", new java.io.File(path));
+            activity.startActivity(new Intent(Intent.ACTION_VIEW)
+                .setDataAndType(uri, "application/vnd.android.package-archive")
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));
+            return "Проверьте запрос системного установщика";
+        } catch (RuntimeException error) {
+            return "Не удалось открыть системный установщик";
+        }
+    }
+
     public static String vpnState() {
         return McatVpnService.state;
     }
