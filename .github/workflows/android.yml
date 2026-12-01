@@ -1,5 +1,11 @@
 name: Android ARM64 test APK
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      signed_release:
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -33,11 +39,39 @@ jobs:
       - name: Build APK
         shell: pwsh
         run: |
-          cmake --preset android-vcpkg
+          $deployment = if ('${{ inputs.signed_release }}' -eq 'true') { 'Release' } else { 'Debug' }
+          cmake --preset android-vcpkg "-DQT_ANDROID_DEPLOYMENT_TYPE=$deployment"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmake --build --preset android-vcpkg
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Sign release APK
+        if: inputs.signed_release
+        shell: pwsh
+        env:
+          KEYSTORE: ${{ secrets.MCAT_ANDROID_KEYSTORE_B64 }}
+          STORE_PASS: ${{ secrets.MCAT_ANDROID_STORE_PASSWORD }}
+          KEY_PASS: ${{ secrets.MCAT_ANDROID_KEY_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.MCAT_ANDROID_KEY_ALIAS }}
+        run: |
+          $files = @(Get-ChildItem build/android-vcpkg -Recurse -Filter '*.apk' | Where-Object { $_.Directory.Name -eq 'release' })
+          if ($files.Count -ne 1) { throw 'Expected one release APK' }
+          $key = Join-Path $env:RUNNER_TEMP mcat-signing.jks
+          $signer = Join-Path $env:ANDROID_HOME 'build-tools/37.0.0/apksigner.bat'
+          try {
+            [IO.File]::WriteAllBytes($key, [Convert]::FromBase64String($env:KEYSTORE))
+            & $signer sign --ks $key --ks-key-alias $env:KEY_ALIAS --ks-pass env:STORE_PASS --key-pass env:KEY_PASS --out MCAT-Android-arm64.apk $files[0].FullName
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            & $signer verify --verbose MCAT-Android-arm64.apk
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          } finally { Remove-Item $key -ErrorAction SilentlyContinue }
       - uses: actions/upload-artifact@v4
+        if: inputs.signed_release
+        with:
+          name: MCAT-Signed-APK
+          path: MCAT-Android-arm64.apk
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: ${{ !inputs.signed_release }}
         with:
           name: MCAT-Android-arm64-debug
           path: build/android-vcpkg/**/build/outputs/apk/debug/*.apk
