@@ -1,0 +1,139 @@
+package org.mcat.vpn;
+
+import android.app.Activity;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
+import android.net.VpnService;
+import android.os.Bundle;
+import java.text.Collator;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.Set;
+import org.json.JSONArray;
+import org.json.JSONObject;
+import org.qtproject.qt.android.bindings.QtActivity;
+
+public class McatActivity extends QtActivity {
+    private static volatile McatActivity instance;
+    private static final int VPN_REQUEST = 4100;
+    private Intent pendingStart;
+    private boolean awaitingPermission;
+
+    @Override public void onCreate(Bundle bundle) {
+        super.onCreate(bundle);
+        instance = this;
+    }
+
+    @Override public void onDestroy() {
+        if (instance == this) {
+            instance = null;
+            if (pendingStart != null) McatVpnService.state = "idle";
+        }
+        super.onDestroy();
+    }
+
+    public static void requestStart(String config, int splitMode, String apps) {
+        McatActivity activity = instance;
+        if (activity == null) {
+            McatVpnService.state = "error: Android Activity недоступна";
+            return;
+        }
+
+        McatVpnService.state = "starting";
+        activity.runOnUiThread(() -> activity.prepareVpn(config, splitMode, apps));
+    }
+
+    private void prepareVpn(String config, int splitMode, String apps) {
+        if (instance != this || awaitingPermission || McatVpnService.instance != null) {
+            McatVpnService.state = "error: Android VPN ещё занят";
+            return;
+        }
+
+        pendingStart = new Intent(this, McatVpnService.class).setAction("start")
+            .putExtra("config", config).putExtra("splitMode", splitMode).putExtra("apps", apps);
+        try {
+            Intent permission = VpnService.prepare(this);
+            if (permission == null) {
+                launchVpn();
+            } else {
+                startActivityForResult(permission, VPN_REQUEST);
+                awaitingPermission = true;
+            }
+        } catch (RuntimeException error) {
+            pendingStart = null;
+            McatVpnService.state = "error: Не удалось запустить Android VPN";
+        }
+    }
+
+    private void launchVpn() {
+        Intent start = pendingStart;
+        pendingStart = null;
+        if (start != null) startForegroundService(start);
+    }
+
+    @Override public void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        if (request != VPN_REQUEST) return;
+        awaitingPermission = false;
+        if (pendingStart == null) return;
+        if (result != Activity.RESULT_OK) {
+            pendingStart = null;
+            McatVpnService.state = "error: Android VPN не получил разрешение";
+            return;
+        }
+        try {
+            launchVpn();
+        } catch (RuntimeException error) {
+            McatVpnService.state = "error: Не удалось запустить службу Android VPN";
+        }
+    }
+
+    public static void requestStop() {
+        McatActivity activity = instance;
+        if (activity == null) return;
+        activity.runOnUiThread(() -> {
+            if (activity.pendingStart != null) {
+                activity.pendingStart = null;
+                McatVpnService.state = "idle";
+                return;
+            }
+            McatVpnService service = McatVpnService.instance;
+            if (service != null) {
+                service.requestStop();
+            } else if ("starting".equals(McatVpnService.state)) {
+                // startForegroundService was called, but onStartCommand has not run yet.
+                McatVpnService.state = "stopping";
+            }
+        });
+    }
+
+    public static String vpnState() {
+        return McatVpnService.state;
+    }
+
+    public static String installedApps() {
+        McatActivity activity = instance;
+        if (activity == null) return "[]";
+        PackageManager manager = activity.getPackageManager();
+        Intent launcher = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
+        ArrayList<ResolveInfo> entries = new ArrayList<>(manager.queryIntentActivities(launcher, 0));
+        Collator order = Collator.getInstance();
+        entries.sort((a, b) -> order.compare(a.loadLabel(manager).toString(), b.loadLabel(manager).toString()));
+        JSONArray apps = new JSONArray();
+        Set<String> seen = new HashSet<>();
+        for (ResolveInfo entry : entries) {
+            String name = entry.activityInfo.packageName;
+            if (name.equals(activity.getPackageName()) || !seen.add(name)) continue;
+            JSONObject app = new JSONObject();
+            try {
+                app.put("name", name);
+                app.put("label", entry.loadLabel(manager).toString());
+                apps.put(app);
+            } catch (org.json.JSONException error) {
+                throw new IllegalStateException(error);
+            }
+        }
+        return apps.toString();
+    }
+}

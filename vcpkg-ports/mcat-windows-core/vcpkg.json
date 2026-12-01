@@ -1,0 +1,6 @@
+{
+  "name": "mcat-windows-core",
+  "version": "26.11.9",
+  "description": "Xray and the Wintun DLL supplied in its Windows x64 release",
+  "supports": "windows & x64 & !uwp"
+}

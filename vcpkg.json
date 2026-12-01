@@ -1,0 +1,33 @@
+{
+  "name": "mcat",
+  "version": "4.2.0",
+  "builtin-baseline": "5c8b3700af43c3ea5f3f8ddc864ad5dd5b9f372e",
+  "dependencies": [
+    "qtdeclarative",
+    {
+      "name": "qtbase",
+      "default-features": false,
+      "features": ["gui", "network"]
+    },
+    {
+      "name": "qtbase",
+      "default-features": false,
+      "features": ["widgets", "windeployqt"],
+      "platform": "windows"
+    },
+    {
+      "name": "qtbase",
+      "default-features": false,
+      "features": ["openssl"],
+      "platform": "android"
+    },
+    {
+      "name": "mcat-windows-core",
+      "platform": "windows"
+    },
+    {
+      "name": "mcat-android-core",
+      "platform": "android"
+    }
+  ]
+}

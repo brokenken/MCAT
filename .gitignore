@@ -1,0 +1,11 @@
+build*/
+dist/
+android/libs/*.aar
+*.user
+*.keystore
+*.jks
+*.apk
+settings*.json
+vcpkg_installed/
+.idea/
+cmake-build-*/

@@ -1,0 +1,7 @@
+{
+  "name": "mcat-android-core",
+  "version": "26.11.9",
+  "description": "AndroidLibXrayLite AAR for MCAT",
+  "license": "LGPL-3.0-only",
+  "supports": "android & arm64"
+}

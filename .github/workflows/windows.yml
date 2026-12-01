@@ -1,0 +1,68 @@
+name: Windows source build
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare vcpkg
+        shell: pwsh
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP mcat-vcpkg
+          $baseline = (Get-Content vcpkg.json -Raw | ConvertFrom-Json).'builtin-baseline'
+          git clone --filter=blob:none https://github.com/microsoft/vcpkg.git $root
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C $root checkout --detach $baseline
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "$root/bootstrap-vcpkg.bat" -disableMetrics
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "VCPKG_ROOT=$root" >> $env:GITHUB_ENV
+      - name: Configure with vcpkg
+        shell: pwsh
+        run: |
+          cmake --preset windows-vcpkg
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Build, test and package
+        shell: pwsh
+        run: |
+          cmake --build --preset windows-vcpkg
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ctest --preset windows-vcpkg
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --install build/windows-vcpkg --config Release --prefix dist/MCAT
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MCAT-Windows
+          path: dist/MCAT
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: windows
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: MCAT-Windows
+          path: package/MCAT
+      - name: Publish Windows archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(sed -nE 's/^project\(MCAT VERSION ([0-9.]+) LANGUAGES.*$/\1/p' CMakeLists.txt)
+          test "$GITHUB_REF_NAME" = "v$version"
+          test -f package/MCAT/bin/MCAT.exe
+          (cd package && zip -qr "../MCAT-Windows-x64.zip" MCAT)
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" MCAT-Windows-x64.zip --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" MCAT-Windows-x64.zip --verify-tag --generate-notes
+          fi

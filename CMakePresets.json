@@ -1,0 +1,126 @@
+{
+  "version": 5,
+  "cmakeMinimumRequired": {
+    "major": 3,
+    "minor": 25,
+    "patch": 0
+  },
+  "configurePresets": [
+    {
+      "name": "vcpkg-common",
+      "hidden": true,
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "toolchainFile": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake",
+      "cacheVariables": {
+        "VCPKG_HOST_TRIPLET": "x64-windows"
+      }
+    },
+    {
+      "name": "windows-vcpkg",
+      "displayName": "Windows x64 (MSVC and vcpkg)",
+      "inherits": "vcpkg-common",
+      "generator": "Visual Studio 17 2022",
+      "architecture": "x64",
+      "cacheVariables": {
+        "VCPKG_TARGET_TRIPLET": "x64-windows"
+      },
+      "environment": {
+        "VCPKG_MAX_CONCURRENCY": "2"
+      }
+    },
+    {
+      "name": "windows-clion",
+      "displayName": "CLion: MSVC x64 + Ninja (RelWithDebInfo)",
+      "inherits": "vcpkg-common",
+      "generator": "Ninja",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "VCPKG_TARGET_TRIPLET": "x64-windows",
+        "VCPKG_INSTALLED_DIR": "${sourceDir}/build/windows-vcpkg/vcpkg_installed"
+      },
+      "environment": {
+        "VCPKG_MAX_CONCURRENCY": "2"
+      },
+      "vendor": {
+        "jetbrains.com/clion": {
+          "toolchain": "MSVC"
+        }
+      }
+    },
+    {
+      "name": "android-vcpkg",
+      "displayName": "Android ARM64 (NDK and vcpkg)",
+      "inherits": "vcpkg-common",
+      "generator": "Ninja",
+      "environment": {
+        "VCPKG_KEEP_ENV_VARS": "ANDROID_HOME;ANDROID_SDK_ROOT;ANDROID_NDK_HOME;JAVA_HOME"
+      },
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_SYSTEM_NAME": "Android",
+        "VCPKG_TARGET_TRIPLET": "arm64-android",
+        "VCPKG_CHAINLOAD_TOOLCHAIN_FILE": "$env{ANDROID_NDK_HOME}/build/cmake/android.toolchain.cmake",
+        "ANDROID_ABI": "arm64-v8a",
+        "ANDROID_PLATFORM": "android-28",
+        "ANDROID_SDK_ROOT": "$env{ANDROID_HOME}",
+        "QT_ANDROID_DEPLOYMENT_TYPE": "Debug",
+        "QT_ANDROID_SDK_BUILD_TOOLS_REVISION": "37.0.0"
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "windows-vcpkg",
+      "configurePreset": "windows-vcpkg",
+      "configuration": "Release",
+      "jobs": 2
+    },
+    {
+      "name": "android-vcpkg",
+      "configurePreset": "android-vcpkg",
+      "targets": [
+        "MCAT_make_apk"
+      ],
+      "jobs": 2
+    },
+    {
+      "name": "windows-clion",
+      "configurePreset": "windows-clion",
+      "jobs": 2
+    },
+    {
+      "name": "windows-dist",
+      "configurePreset": "windows-vcpkg",
+      "configuration": "Release",
+      "targets": [
+        "mcat_dist"
+      ],
+      "jobs": 2
+    },
+    {
+      "name": "windows-clion-dist",
+      "configurePreset": "windows-clion",
+      "targets": [
+        "mcat_dist"
+      ],
+      "jobs": 2
+    }
+  ],
+  "testPresets": [
+    {
+      "name": "windows-vcpkg",
+      "configurePreset": "windows-vcpkg",
+      "configuration": "Release",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "windows-clion",
+      "configurePreset": "windows-clion",
+      "output": {
+        "outputOnFailure": true
+      }
+    }
+  ]
+}

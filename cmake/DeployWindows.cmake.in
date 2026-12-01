@@ -1,0 +1,45 @@
+# Shared by POST_BUILD and cmake --install. No dependency on shell setup or PATH.
+cmake_minimum_required(VERSION 3.21)
+if(NOT DEFINED MCAT_DEPLOY_DIR OR MCAT_DEPLOY_DIR STREQUAL "")
+  message(FATAL_ERROR "MCAT_DEPLOY_DIR is required")
+endif()
+if(NOT DEFINED MCAT_DEPLOY_CONFIG OR MCAT_DEPLOY_CONFIG STREQUAL "")
+  message(FATAL_ERROR "MCAT_DEPLOY_CONFIG is required")
+endif()
+set(_triplet_dir "@mcat_vcpkg_target_dir@")
+set(_core "${_triplet_dir}/tools/mcat-windows-core")
+set(_runtime "${_triplet_dir}")
+set(_platform qwindows.dll)
+if(MCAT_DEPLOY_CONFIG STREQUAL "Debug")
+  string(APPEND _runtime "/debug")
+  set(_platform qwindowsd.dll)
+endif()
+foreach(_required IN ITEMS
+    "${_runtime}/Qt6/plugins/platforms/${_platform}"
+    "${_runtime}/Qt6/qml/QtQuick/qmldir"
+    "${_core}/xray.exe"
+    "${_core}/wintun.dll")
+  if(NOT EXISTS "${_required}")
+    message(FATAL_ERROR "Missing runtime file: ${_required}. Reconfigure with the Windows vcpkg preset.")
+  endif()
+endforeach()
+file(MAKE_DIRECTORY "${MCAT_DEPLOY_DIR}")
+# windeployqt alone does not collect every third-party vcpkg dependency.
+# Deploy the installed triplet's runtime set, including dependencies of plugins.
+# Debug and release trees are separate in vcpkg; never combine their DLLs.
+file(GLOB _dlls "${_runtime}/bin/*.dll")
+if(NOT _dlls)
+  message(FATAL_ERROR "No runtime DLLs in ${_runtime}/bin")
+endif()
+file(COPY ${_dlls} DESTINATION "${MCAT_DEPLOY_DIR}")
+file(COPY "${_runtime}/Qt6/plugins/" DESTINATION "${MCAT_DEPLOY_DIR}/plugins")
+file(COPY "${_runtime}/Qt6/qml/" DESTINATION "${MCAT_DEPLOY_DIR}/qml")
+file(COPY "${_core}/" DESTINATION "${MCAT_DEPLOY_DIR}/core")
+set(_msvc_runtime "@CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS@")
+if(_msvc_runtime)
+  file(COPY ${_msvc_runtime} DESTINATION "${MCAT_DEPLOY_DIR}")
+endif()
+# Relative paths work both in the build tree and after moving dist to another PC.
+file(WRITE "${MCAT_DEPLOY_DIR}/qt.conf"
+  "[Paths]\nPrefix=.\nBinaries=.\nLibraries=.\nPlugins=plugins\nQmlImports=qml\nQml2Imports=qml\n")
+message(STATUS "MCAT ${MCAT_DEPLOY_CONFIG} runtime prepared in ${MCAT_DEPLOY_DIR}")
