@@ -17,6 +17,8 @@ import org.qtproject.qt.android.bindings.QtActivity;
 public class McatActivity extends QtActivity {
     private static volatile McatActivity instance;
     private static final int VPN_REQUEST = 4100;
+    private static final Object probeLock = new Object();
+    private static boolean routeProbeActive;
     private Intent pendingStart;
     private boolean awaitingPermission;
 
@@ -40,7 +42,13 @@ public class McatActivity extends QtActivity {
             return;
         }
 
-        McatVpnService.state = "starting";
+        synchronized (probeLock) {
+            if (routeProbeActive) {
+                McatVpnService.state = "error: Дождитесь окончания HTTPS-проверки";
+                return;
+            }
+            McatVpnService.state = "starting";
+        }
         activity.runOnUiThread(() -> activity.prepareVpn(config, splitMode, apps));
     }
 
@@ -134,6 +142,26 @@ public class McatActivity extends QtActivity {
             return "Проверьте запрос системного установщика";
         } catch (RuntimeException error) {
             return "Не удалось открыть системный установщик";
+        }
+    }
+
+    // Called on a Qt worker thread. The library creates and closes a standalone
+    // Xray instance internally; no Android VPN permission or TUN is needed.
+    public static long measureRouteDelay(String config, String url) {
+        McatActivity activity = instance;
+        synchronized (probeLock) {
+            String state = McatVpnService.state;
+            if (activity == null || routeProbeActive || McatVpnService.instance != null ||
+                    (!"idle".equals(state) && !state.startsWith("error:"))) return -1;
+            routeProbeActive = true;
+        }
+        try {
+            libv2ray.Libv2ray.initCoreEnv(activity.getFilesDir().getAbsolutePath(), "");
+            return libv2ray.Libv2ray.measureOutboundDelay(config, url);
+        } catch (Exception | LinkageError error) {
+            return -1;
+        } finally {
+            synchronized (probeLock) { routeProbeActive = false; }
         }
     }
 

@@ -3,6 +3,9 @@
 #include <QVariantList>
 #include <QHash>
 #include <QUrl>
+#include <QList>
+class QTcpSocket;
+class RouteProbe;
 class Controller : public QObject {
  Q_OBJECT
  Q_PROPERTY(QString status READ status NOTIFY changed)
@@ -19,6 +22,9 @@ class Controller : public QObject {
  Q_PROPERTY(bool blockQuic READ blockQuic WRITE setQuic NOTIFY changed)
  Q_PROPERTY(bool strict READ strict WRITE setStrict NOTIFY changed)
  Q_PROPERTY(bool ipv4Dns READ ipv4Dns WRITE setIpv4Dns NOTIFY changed)
+ Q_PROPERTY(bool autoRuSplit READ autoRuSplit WRITE setAutoRuSplit NOTIFY changed)
+ Q_PROPERTY(bool checkingEndpoints READ checkingEndpoints NOTIFY changed)
+ Q_PROPERTY(bool checkingRoutes READ checkingRoutes NOTIFY changed)
  Q_PROPERTY(int splitMode READ splitMode WRITE setSplitMode NOTIFY splitChanged)
  Q_PROPERTY(QStringList splitApps READ splitApps NOTIFY splitChanged)
  Q_PROPERTY(QString splitError READ splitError NOTIFY splitChanged)
@@ -36,6 +42,14 @@ public:
  int splitMode()const{return static_cast<int>(opt.splitMode);}
  QStringList splitApps()const{return opt.splitApps;}
  QString splitError()const{return splitMessage;}
+ bool autoRuSplit() const { return opt.autoRuSplit; }
+ bool checkingEndpoints() const { return !endpointSockets.isEmpty(); }
+ void setAutoRuSplit(bool enabled);
+ Q_INVOKABLE void checkEndpoints();
+ bool checkingRoutes() const { return routeProbe != nullptr; }
+ Q_INVOKABLE void checkRoutes(int index);
+ Q_INVOKABLE void cancelRouteChecks();
+ Q_INVOKABLE bool importClipboard();
  void setSplitMode(int mode);
  Q_INVOKABLE bool addSplitApp(QString app);
  Q_INVOKABLE void pickSplitExecutable(const QUrl &url);
@@ -46,5 +60,10 @@ public:
  void select(int);void setMode(QString);void setPath(QString);void setMtu(int);void setQuic(bool);void setStrict(bool);void setIpv4Dns(bool);
 signals: void changed(); void durationChanged(); void splitChanged();
 private:
+ void cancelEndpointChecks();
+ void finishEndpointCheck(QTcpSocket *socket, const QString &key, const QString &result);
+ QHash<QString, QString> endpointHealth, routeHealth;
+ RouteProbe *routeProbe = nullptr;
+ QList<QTcpSocket *> endpointSockets;
  void save();void append(QString);void updateMetrics(QJsonObject); Engine engine; Options opt; QStringList links; QString exe,message="Отключено",exitIp="—",logs,down="—",up="—";QTimer uiTimer;QElapsedTimer uptime,metricsClock;QHash<QString,QPair<qint64,qint64>> previous;QJsonObject observations,usage,settings;QString file,splitMessage;
 };

@@ -36,6 +36,14 @@ jobs:
           & "$root/bootstrap-vcpkg.bat" -disableMetrics
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           "VCPKG_ROOT=$root" >> $env:GITHUB_ENV
+          $cache = Join-Path $env:RUNNER_TEMP mcat-vcpkg-binaries
+          New-Item -ItemType Directory -Force -Path $cache | Out-Null
+          "VCPKG_BINARY_SOURCES=clear;files,$cache,readwrite" >> $env:GITHUB_ENV
+      - name: Cache vcpkg binaries
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/mcat-vcpkg-binaries
+          key: mcat-vcpkg-v1-windows-2022-arm64-android-ndk30.0.16248370-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'vcpkg-ports/**', 'CMakePresets.json') }}
       - name: Build APK
         shell: pwsh
         run: |

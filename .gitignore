@@ -8,4 +8,5 @@ android/libs/*.aar
 settings*.json
 vcpkg_installed/
 .idea/
+*.pem
 cmake-build-*/

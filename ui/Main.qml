@@ -70,7 +70,7 @@ ApplicationWindow {
                     Rectangle { anchors.fill: parent; radius: width/2; color: "transparent"; border.color: mcat.online ? "#315b50" : Qt.darker(appearance.accentColor, 1.8); border.width: 1 }
                     Button {
                         id: power; anchors.centerIn: parent; width: 148; height: 148
-                        text: mcat.busy ? "Отключить" : "Подключить"; Accessible.name: text
+                        text: mcat.busy ? "Отключить" : "Подключить"; Accessible.name: text; enabled: mcat.busy || !mcat.checkingRoutes
                         background: Rectangle { radius: width/2; color: mcat.online ? "#254e43" : Qt.tint(win.panel, Qt.rgba(appearance.accentColor.r, appearance.accentColor.g, appearance.accentColor.b, 0.18)); border.color: mcat.online ? "#86e6b6" : appearance.accentColor; border.width: 2 }
                         contentItem: Canvas {
                             id: powerGlyph
@@ -81,12 +81,14 @@ ApplicationWindow {
                         onClicked: mcat.toggle()
                     }
                 }
-                Small { text: mcat.busy ? "Нажмите для отключения" : "Нажмите для подключения"; Layout.alignment: Qt.AlignHCenter }
+                Small { text: mcat.busy ? "Нажмите для отключения" : mcat.checkingRoutes ? "Идёт HTTPS-проверка профилей" : "Нажмите для подключения"; Layout.alignment: Qt.AlignHCenter }
                 Card {
                     Layout.leftMargin: 16; Layout.rightMargin: 16; implicitHeight: routeCol.implicitHeight+26
                     ColumnLayout { id: routeCol; anchors.fill: parent; anchors.margins: 13; spacing: 5
                         Small { text: "МАРШРУТ" }
                         ComboBox { Layout.fillWidth: true; model: mcat.names; currentIndex: mcat.selected; enabled: !mcat.busy; onActivated: function(index){mcat.selected=index} }
+                        Small { visible: mcat.selected > 0 && mcat.selected <= mcat.profiles.length; text: visible ? "TCP до сервера: " + mcat.profiles[mcat.selected - 1].endpoint : ""; Layout.fillWidth:true }
+                        Small { visible: mcat.selected > 0 && mcat.selected <= mcat.profiles.length; text: visible ? "HTTPS до подключения: " + mcat.profiles[mcat.selected - 1].preflight : ""; Layout.fillWidth:true }
                         Small { text: mcat.android ? "Android VPN · TUN" : "Режим подключения" }
                         ComboBox { visible: !mcat.android; Layout.fillWidth: true; model: ["TUN", "Системный прокси", "Локальный прокси"]; currentIndex: mcat.mode==="tun"?0:mcat.mode==="system"?1:2; enabled: !mcat.busy; onActivated: function(index){mcat.mode=["tun","system","local"][index]} }
                     }
@@ -102,24 +104,39 @@ ApplicationWindow {
                         RowLayout { Layout.fillWidth: true; Small { text: "Выходной IP (прокси)"; Layout.fillWidth: true } Label { text:mcat.ip; font.pixelSize:14 } }
                     }
                 }
-                Button { text:"Проверить подключение"; Layout.fillWidth:true; Layout.leftMargin:16; Layout.rightMargin:16; enabled:mcat.busy; onClicked:mcat.probe() }
+                Button { text: mcat.busy ? "Проверить подключение" : mcat.checkingEndpoints ? "Проверяем серверы…" : "Проверить серверы (TCP)"; Layout.fillWidth:true; Layout.leftMargin:16; Layout.rightMargin:16; enabled:mcat.busy || (!mcat.checkingEndpoints && mcat.profiles.length > 0); onClicked: { if (mcat.busy) mcat.probe(); else mcat.checkEndpoints() } }
+                Button { text: mcat.checkingRoutes ? "Отменить HTTPS-проверку" : "HTTPS-проверка до подключения"; Layout.fillWidth:true; Layout.leftMargin:16; Layout.rightMargin:16; enabled:!mcat.busy && mcat.profiles.length > 0; onClicked: { if (mcat.checkingRoutes) mcat.cancelRouteChecks(); else mcat.checkRoutes(mcat.selected - 1) } }
                 Item { Layout.preferredHeight: 8 }
             }
         }
         ScrollView {
             id: routes; clip:true; contentWidth:availableWidth
             ColumnLayout { width:routes.availableWidth; spacing:12
-                Label { text:"CDN-профили"; font.pixelSize:23; font.bold:true; Layout.leftMargin:16; Layout.topMargin:16 }
-                Small { text:"Импортируй VLESS + WebSocket + TLS + Encryption. Один профиль на строку."; Layout.fillWidth:true; Layout.leftMargin:16; Layout.rightMargin:16 }
-                TextArea { id: links; placeholderText:"vless://…"; wrapMode:TextEdit.WrapAnywhere; Layout.fillWidth:true; Layout.preferredHeight:110; Layout.leftMargin:16; Layout.rightMargin:16; enabled:!mcat.busy }
-                Button { text:"Импортировать"; Layout.fillWidth:true; Layout.leftMargin:16; Layout.rightMargin:16; enabled:!mcat.busy && links.text.trim().length>0; onClicked: { if (mcat.importLinks(links.text)) links.clear() } }
+                Label { text:"VPN-профили"; font.pixelSize:23; font.bold:true; Layout.leftMargin:16; Layout.topMargin:16 }
+                Small { text:"VLESS: WS/XHTTP + TLS или TCP/RAW + REALITY (Vision). Один профиль на строку."; Layout.fillWidth:true; Layout.leftMargin:16; Layout.rightMargin:16 }
+                Button {
+                    text: "Добавить из буфера обмена"
+                    Layout.fillWidth: true
+                    Layout.leftMargin: 16
+                    Layout.rightMargin: 16
+                    enabled: !mcat.busy && !mcat.checkingRoutes
+                    onClicked: mcat.importClipboard()
+                }
+                Shortcut { sequence: StandardKey.Paste; enabled: win.tab === 1 && !mcat.busy && !mcat.checkingRoutes; onActivated: mcat.importClipboard() }
+                Small { text: mcat.status; visible: !mcat.busy && (mcat.status.startsWith("Ошибка импорта") || mcat.status.startsWith("Добавлено профилей") || mcat.status === "Профили уже добавлены"); Layout.fillWidth: true; Layout.leftMargin:16; Layout.rightMargin:16 }
+                Button { text: mcat.checkingEndpoints ? "Проверяем серверы…" : "Обновить TCP-отклик"; Layout.fillWidth:true; Layout.leftMargin:16; Layout.rightMargin:16; enabled:!mcat.busy && !mcat.checkingEndpoints && mcat.profiles.length > 0; onClicked:mcat.checkEndpoints() }
+                Button { text: mcat.checkingRoutes ? "Отменить HTTPS-проверку" : "HTTPS-проверка всех профилей"; Layout.fillWidth:true; Layout.leftMargin:16; Layout.rightMargin:16; enabled:!mcat.busy && mcat.profiles.length > 0; onClicked: { if (mcat.checkingRoutes) mcat.cancelRouteChecks(); else mcat.checkRoutes(-1) } }
+                Small { text: "TCP измеряется автоматически. HTTPS-проверка запускает отдельный Xray без TUN и проходит через весь выбранный маршрут. Профили проверяются по очереди; на Android отмена завершит текущий запрос."; Layout.fillWidth:true; Layout.leftMargin:16; Layout.rightMargin:16 }
                 Repeater { model:mcat.profiles
                     delegate: Card { required property var modelData; required property int index; Layout.leftMargin:16; Layout.rightMargin:16; implicitHeight:rowCol.implicitHeight+24
                         ColumnLayout { id:rowCol; anchors.fill:parent; anchors.margins:12; spacing:4
                             Label {text:modelData.title; font.bold:true; Layout.fillWidth:true; elide:Text.ElideRight }
-                            Small {text:modelData.host; Layout.fillWidth:true}
-                            Small {text:"HTTPS через CDN: "+modelData.health+" · За месяц: "+modelData.traffic; Layout.fillWidth:true}
-                            RowLayout { Button{text:"↑";enabled:!mcat.busy&&index>0;onClicked:mcat.move(index,-1)} Button{text:"↓";enabled:!mcat.busy&&index<mcat.profiles.length-1;onClicked:mcat.move(index,1)} Item{Layout.fillWidth:true} Button{text:"Удалить";enabled:!mcat.busy;onClicked:mcat.remove(index)} }
+                            Small {text:modelData.host+" · "+modelData.transport; Layout.fillWidth:true}
+                            Small {text:"TCP до сервера: "+modelData.endpoint; Layout.fillWidth:true}
+                            Small {text:"HTTPS до подключения: "+modelData.preflight; Layout.fillWidth:true}
+                            Small {text:"HTTPS через активный маршрут: "+modelData.health+" · За месяц: "+modelData.traffic; Layout.fillWidth:true}
+                            Button { text:"Проверить HTTPS"; enabled:!mcat.busy && !mcat.checkingRoutes; onClicked:mcat.checkRoutes(index) }
+                            RowLayout { Button{text:"↑";enabled:!mcat.busy&&index>0;onClicked:mcat.move(index,-1)} Button{text:"↓";enabled:!mcat.busy&&index<mcat.profiles.length-1;onClicked:mcat.move(index,1)} Item{Layout.fillWidth:true} Button{text:"Удалить";enabled:!mcat.busy && !mcat.checkingRoutes;onClicked:mcat.remove(index)} }
                         }
                     }
                 }
@@ -204,6 +221,19 @@ ApplicationWindow {
                     }
                 }
                 Card {
+                    Layout.leftMargin: 16; Layout.rightMargin: 16
+                    implicitHeight: autoSplitCol.implicitHeight + 24
+                    ColumnLayout {
+                        id: autoSplitCol; anchors.fill: parent; anchors.margins: 12; spacing: 6
+                        Label { text: "Автоматический split tunneling"; font.bold: true; Layout.fillWidth: true; wrapMode: Text.Wrap }
+                        RowLayout { Layout.fillWidth: true
+                            Label { text: "Российские сервисы напрямую"; Layout.fillWidth: true; wrapMode: Text.Wrap }
+                            Switch { Accessible.name: "Российские сервисы напрямую"; checked: mcat.autoRuSplit; enabled: !mcat.busy; onToggled: mcat.autoRuSplit = checked }
+                        }
+                        Small { text: "Домены .ru, .рф, .su и известные домены VK/Яндекса идут напрямую (приоритет перед ручными правилами). Остальные — по настройкам VPN. Сервисы видят обычный IP. DNS в TUN остаётся через VPN. Применяется при следующем подключении."; Layout.fillWidth:true }
+                    }
+                }
+                Card {
                     visible: mcat.mode === "tun"
                     Layout.leftMargin: 16; Layout.rightMargin: 16
                     implicitHeight: splitCol.implicitHeight + 24
@@ -214,7 +244,7 @@ ApplicationWindow {
                         Label { text: "Раздельное туннелирование"; font.bold: true }
                         ComboBox {
                             Layout.fillWidth: true
-                            model: ["Весь трафик через VPN", "Выбранные приложения напрямую",
+                            model: ["Без ручных исключений", "Выбранные приложения напрямую",
                                     "Только выбранные приложения через VPN"]
                             currentIndex: mcat.splitMode
                             enabled: !mcat.busy
@@ -274,7 +304,7 @@ ApplicationWindow {
                         }
                     }
                 }
-                Button {text:"Тест Download / Upload (прокси)";Layout.fillWidth:true;Layout.leftMargin:16;Layout.rightMargin:16;enabled:mcat.online;onClicked:{mcat.diagnose();win.tab=3}}
+                Button {text:"Тест Download / Upload (прокси)";Layout.fillWidth:true;Layout.leftMargin:16;Layout.rightMargin:16;enabled:mcat.busy;onClicked:{mcat.diagnose();win.tab=3}}
                 Button {visible:!mcat.android;text:"Восстановить системный прокси";Layout.fillWidth:true;Layout.leftMargin:16;Layout.rightMargin:16;enabled:!mcat.busy;onClicked:mcat.recoverProxy()}
             }
         }

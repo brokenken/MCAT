@@ -19,5 +19,14 @@ private:
  QElapsedTimer startupClock;
  bool exitIpPending = false;
  void refreshExitIp();
+ void resetRequests();
+#ifndef Q_OS_ANDROID
+ QProcess validator;
+ QString validationFile;
+ int validationIndex=0;
+ bool validationTimedOut=false;
+ void validateNextProfile();
+ void startCore();
+#endif
  State st=Idle;QProcess proc;QTimer timer;QElapsedTimer deadline;QNetworkAccessManager proxied,local;QString exe,configFile,backup,logFile,stopError;Options opt;QStringList links;QByteArray tail;bool probeBusy=false,metricsBusy=false,proxyOwned=false,diagnosticBusy=false;int generation=0,ticks=0;
 };
