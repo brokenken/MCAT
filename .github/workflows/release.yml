@@ -1,0 +1,55 @@
+name: Release Windows + Android
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+jobs:
+  windows:
+    name: Windows release
+    uses: ./.github/workflows/windows.yml
+  android:
+    name: Android release
+    uses: ./.github/workflows/android.yml
+    secrets:
+      MCAT_ANDROID_KEYSTORE_B64: ${{ secrets.MCAT_ANDROID_KEYSTORE_B64 }}
+      MCAT_ANDROID_STORE_PASSWORD: ${{ secrets.MCAT_ANDROID_STORE_PASSWORD }}
+      MCAT_ANDROID_KEY_PASSWORD: ${{ secrets.MCAT_ANDROID_KEY_PASSWORD }}
+      MCAT_ANDROID_KEY_ALIAS: ${{ secrets.MCAT_ANDROID_KEY_ALIAS }}
+  publish:
+    name: Publish GitHub release
+    needs: [windows, android]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: MCAT-Windows
+          path: package/MCAT
+      - uses: actions/download-artifact@v4
+        with:
+          name: MCAT-Setup
+          path: assets
+      - uses: actions/download-artifact@v4
+        with:
+          name: MCAT-Signed-APK
+          path: assets
+      - name: Sign and publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SIGNING_KEY: ${{ secrets.MCAT_UPDATE_PRIVATE_KEY }}
+          MCAT_UPDATE_MODULUS: ${{ vars.MCAT_UPDATE_MODULUS }}
+        run: |
+          set -euo pipefail
+          test -f package/MCAT/bin/MCAT.exe
+          test -s assets/MCAT-Windows-x64-Setup.exe
+          test -s assets/MCAT-Android-arm64.apk
+          (cd package && zip -qr "../assets/MCAT-Windows-x64.zip" MCAT)
+          umask 077
+          key=$(mktemp)
+          trap 'rm -f "$key"' EXIT
+          printf '%s\n' "$SIGNING_KEY" > "$key"
+          bash packaging/sign-release.sh "$GITHUB_REF_NAME" assets/MCAT-Windows-x64-Setup.exe "$key" > signature.txt
+          gh release create "$GITHUB_REF_NAME" assets/* --verify-tag --generate-notes --notes-file signature.txt

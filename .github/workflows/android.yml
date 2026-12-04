@@ -1,11 +1,16 @@
-name: Android ARM64 test APK
+name: Android release APK
 on:
   workflow_dispatch:
   workflow_call:
-    inputs:
-      signed_release:
-        type: boolean
-        default: false
+    secrets:
+      MCAT_ANDROID_KEYSTORE_B64:
+        required: true
+      MCAT_ANDROID_STORE_PASSWORD:
+        required: true
+      MCAT_ANDROID_KEY_PASSWORD:
+        required: true
+      MCAT_ANDROID_KEY_ALIAS:
+        required: true
 permissions:
   contents: read
 jobs:
@@ -47,13 +52,11 @@ jobs:
       - name: Build APK
         shell: pwsh
         run: |
-          $deployment = if ('${{ inputs.signed_release }}' -eq 'true') { 'Release' } else { 'Debug' }
-          cmake --preset android-vcpkg "-DQT_ANDROID_DEPLOYMENT_TYPE=$deployment"
+          cmake --preset android-vcpkg "-DQT_ANDROID_DEPLOYMENT_TYPE=Release"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmake --build --preset android-vcpkg
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Sign release APK
-        if: inputs.signed_release
         shell: pwsh
         env:
           KEYSTORE: ${{ secrets.MCAT_ANDROID_KEYSTORE_B64 }}
@@ -73,14 +76,7 @@ jobs:
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
           } finally { Remove-Item $key -ErrorAction SilentlyContinue }
       - uses: actions/upload-artifact@v4
-        if: inputs.signed_release
         with:
           name: MCAT-Signed-APK
           path: MCAT-Android-arm64.apk
-          if-no-files-found: error
-      - uses: actions/upload-artifact@v4
-        if: ${{ !inputs.signed_release }}
-        with:
-          name: MCAT-Android-arm64-debug
-          path: build/android-vcpkg/**/build/outputs/apk/debug/*.apk
           if-no-files-found: error
