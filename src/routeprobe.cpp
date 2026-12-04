@@ -29,18 +29,19 @@
 
 static const auto probeUrl = QStringLiteral("https://www.gstatic.com/generate_204");
 
-RouteProbe::RouteProbe(QString exe, QStringList links)
-    : executable(std::move(exe)), profiles(std::move(links)) {}
+RouteProbe::RouteProbe(QString exe, QStringList links) : executable(std::move(exe)), profiles(std::move(links)) {}
 
 #ifndef Q_OS_ANDROID
-static QString measure(const QString &exe, const QString &link)
+static QString measure(const QString& exe, const QString& link)
 {
-    auto *thread = QThread::currentThread();
-    if (!QFileInfo(exe).isFile()) return QStringLiteral("Нет Xray");
+    auto* thread = QThread::currentThread();
+    if (!QFileInfo(exe).isFile())
+        return QStringLiteral("Нет Xray");
     // Ask the OS for a free loopback port. A bind race is treated as an error,
     // never fall back to a normal/direct network request.
     QTcpServer reservation;
-    if (!reservation.listen(QHostAddress::LocalHost, 0)) return QStringLiteral("Нет свободного порта");
+    if (!reservation.listen(QHostAddress::LocalHost, 0))
+        return QStringLiteral("Нет свободного порта");
     const auto port = reservation.serverPort();
     QTemporaryFile config(dataPath() + "/probe-XXXXXX.json");
     const auto contents = QJsonDocument(makeProbeConfig(link, port)).toJson(QJsonDocument::Compact);
@@ -54,25 +55,38 @@ static QString measure(const QString &exe, const QString &link)
     core.setStandardOutputFile(QProcess::nullDevice());
     core.setStandardErrorFile(QProcess::nullDevice());
 #ifdef Q_OS_WIN
-    core.setCreateProcessArgumentsModifier([](QProcess::CreateProcessArguments *a) { a->flags |= CREATE_NO_WINDOW; });
+    core.setCreateProcessArgumentsModifier([](QProcess::CreateProcessArguments* a) { a->flags |= CREATE_NO_WINDOW; });
 #endif
     reservation.close();
     core.start();
-    if (!core.waitForStarted(2000)) return QStringLiteral("Ошибка запуска Xray");
-    const auto stop = [&core] {
-        if (core.state() != QProcess::NotRunning) { core.kill(); core.waitForFinished(2000); }
+    if (!core.waitForStarted(2000))
+        return QStringLiteral("Ошибка запуска Xray");
+    const auto stop = [&core]
+    {
+        if (core.state() != QProcess::NotRunning)
+        {
+            core.kill();
+            core.waitForFinished(2000);
+        }
     };
     QElapsedTimer startup;
     startup.start();
     bool ready = false;
-    while (startup.elapsed() < 3000 && !thread->isInterruptionRequested()) {
-        if (core.waitForFinished(50)) break;
+    while (startup.elapsed() < 3000 && !thread->isInterruptionRequested())
+    {
+        if (core.waitForFinished(50))
+            break;
         QTcpSocket socket;
         socket.setProxy(QNetworkProxy(QNetworkProxy::NoProxy));
         socket.connectToHost(QHostAddress::LocalHost, port);
-        if (socket.waitForConnected(100)) { ready = true; break; }
+        if (socket.waitForConnected(100))
+        {
+            ready = true;
+            break;
+        }
     }
-    if (!ready || thread->isInterruptionRequested()) {
+    if (!ready || thread->isInterruptionRequested())
+    {
         stop();
         return thread->isInterruptionRequested() ? QStringLiteral("Отменено") : QStringLiteral("Ошибка запуска Xray");
     }
@@ -83,47 +97,62 @@ static QString measure(const QString &exe, const QString &link)
     request.setTransferTimeout(10000);
     QElapsedTimer clock;
     clock.start();
-    auto *reply = manager.get(request);
+    auto* reply = manager.get(request);
     QEventLoop loop;
     QTimer timeout, cancel;
     timeout.setSingleShot(true);
     QObject::connect(reply, &QNetworkReply::finished, &loop, &QEventLoop::quit);
     QObject::connect(&timeout, &QTimer::timeout, &loop, &QEventLoop::quit);
-    QObject::connect(&cancel, &QTimer::timeout, &loop, [&] {
-        if (thread->isInterruptionRequested()) loop.quit();
-    });
+    QObject::connect(&cancel, &QTimer::timeout, &loop,
+                     [&]
+                     {
+                         if (thread->isInterruptionRequested())
+                             loop.quit();
+                     });
     timeout.start(12000);
     cancel.start(100);
-    if (!reply->isFinished() && !thread->isInterruptionRequested()) loop.exec();
+    if (!reply->isFinished() && !thread->isInterruptionRequested())
+        loop.exec();
     const bool success = reply->isFinished() && reply->error() == QNetworkReply::NoError &&
-        reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() == 204 &&
-        core.state() == QProcess::Running;
+        reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() == 204 && core.state() == QProcess::Running;
     const auto delay = clock.elapsed();
-    if (reply->isRunning()) reply->abort();
+    if (reply->isRunning())
+        reply->abort();
     stop();
-    if (thread->isInterruptionRequested()) return QStringLiteral("Отменено");
+    if (thread->isInterruptionRequested())
+        return QStringLiteral("Отменено");
     return success ? QString("%1 мс").arg(delay) : QStringLiteral("Недоступен");
 }
 #else
-static QString measure(const QString &, const QString &link)
+static QString measure(const QString&, const QString& link)
 {
-    const auto config = QJniObject::fromString(QString::fromUtf8(
-        QJsonDocument(makeProbeConfig(link)).toJson(QJsonDocument::Compact)));
+    const auto config =
+        QJniObject::fromString(QString::fromUtf8(QJsonDocument(makeProbeConfig(link)).toJson(QJsonDocument::Compact)));
     const auto url = QJniObject::fromString(probeUrl);
     const auto delay = QJniObject::callStaticMethod<jlong>("org/mcat/vpn/McatActivity", "measureRouteDelay",
-        "(Ljava/lang/String;Ljava/lang/String;)J", config.object<jstring>(), url.object<jstring>());
+                                                           "(Ljava/lang/String;Ljava/lang/String;)J",
+                                                           config.object<jstring>(), url.object<jstring>());
     return delay > 0 ? QString("%1 мс").arg(qint64(delay)) : QStringLiteral("Недоступен");
 }
 #endif
 
 void RouteProbe::run()
 {
-    for (const auto &link : profiles) {
-        if (isInterruptionRequested()) break;
+    for (const auto& link : profiles)
+    {
+        if (isInterruptionRequested())
+            break;
         QString status;
-        try { status = measure(executable, link); }
-        catch (...) { status = QStringLiteral("Ошибка конфигурации"); }
-        if (isInterruptionRequested()) break;
+        try
+        {
+            status = measure(executable, link);
+        }
+        catch (...)
+        {
+            status = QStringLiteral("Ошибка конфигурации");
+        }
+        if (isInterruptionRequested())
+            break;
         emit result(hashLink(link), status);
     }
 }
