@@ -1,5 +1,7 @@
 name: Android release APK
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
   workflow_call:
     secrets:
