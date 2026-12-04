@@ -5,28 +5,65 @@
 #include <QTimer>
 #include <QNetworkAccessManager>
 #include <QElapsedTimer>
-class Engine:public QObject{
- Q_OBJECT
+
+class Engine : public QObject
+{
+    Q_OBJECT
 public:
- explicit Engine(QObject *parent=nullptr); ~Engine();
- enum State{Idle,Checking,Starting,Online,Degraded,Stopping};
- State state()const{return st;} bool busy()const{return st!=Idle;}
- void start(const QString &exe,const QStringList &links,const Options &opt); void stop(); void probe();
- void diagnostics();
- signals: void status(QString text);void changed();void log(QString text);void ip(QString value);void metrics(QJsonObject value);void diagnostic(QString result);
+    explicit Engine(QObject* parent = nullptr);
+    ~Engine();
+    enum State
+    {
+        Idle,
+        Checking,
+        Starting,
+        Online,
+        Degraded,
+        Stopping
+    };
+    State state() const { return st; }
+    bool busy() const { return st != Idle; }
+    void start(const QString& exe, const QStringList& links, const Options& opt);
+    void stop();
+    void probe();
+    void diagnostics();
+signals:
+    void healthFailed();
+    void status(QString text);
+    void changed();
+    void log(QString text);
+    void ip(QString value);
+    void metrics(QJsonObject value);
+    void diagnostic(QString result);
+
 private:
- void set(State s,const QString &text);void tick();void fail(const QString &message);void finish();void drain();void restore();
- QElapsedTimer startupClock;
- bool exitIpPending = false;
- void refreshExitIp();
- void resetRequests();
+    void set(State s, const QString& text);
+    void tick();
+    void fail(const QString& message);
+    void finish();
+    void drain();
+    void restore();
+    QElapsedTimer startupClock;
+    bool exitIpPending = false;
+    void refreshExitIp();
+    void resetRequests();
 #ifndef Q_OS_ANDROID
- QProcess validator;
- QString validationFile;
- int validationIndex=0;
- bool validationTimedOut=false;
- void validateNextProfile();
- void startCore();
+    QProcess validator;
+    QString validationFile;
+    int validationIndex = 0;
+    bool validationTimedOut = false;
+    void validateNextProfile();
+    void startCore();
 #endif
- State st=Idle;QProcess proc;QTimer timer;QElapsedTimer deadline;QNetworkAccessManager proxied,local;QString exe,configFile,backup,logFile,stopError;Options opt;QStringList links;QByteArray tail;bool probeBusy=false,metricsBusy=false,proxyOwned=false,diagnosticBusy=false;int generation=0,ticks=0;
+    State st = Idle;
+    QProcess proc;
+    QTimer timer;
+    QElapsedTimer deadline;
+    QNetworkAccessManager proxied, local;
+    QString exe, configFile, backup, logFile, stopError;
+    Options opt;
+    QStringList links;
+    QByteArray tail;
+    bool probeBusy = false, metricsBusy = false, proxyOwned = false, diagnosticBusy = false;
+    int generation = 0, ticks = 0;
 };

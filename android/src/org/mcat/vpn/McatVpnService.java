@@ -31,6 +31,14 @@ public class McatVpnService extends VpnService {
     private volatile boolean stopping;
     private boolean submitted;
     private String terminalState = "idle";
+    private Intent lastStart;
+    private boolean reconnectEnabled;
+    private int failedChecks, reconnectAttempts;
+    private final Runnable watchdog = this::checkHealth;
+    private final Runnable retry = () -> {
+        if (!stopping && lastStart != null) worker.execute(() -> startCore(lastStart));
+    };
+
 
     @Override public void onCreate() {
         super.onCreate();
@@ -53,7 +61,9 @@ public class McatVpnService extends VpnService {
         if ("stopping".equals(state) || !"start".equals(intent.getAction())) {
             requestStop();
         } else {
-            worker.execute(() -> startCore(intent));
+            lastStart = new Intent(intent);
+            reconnectEnabled = intent.getBooleanExtra("reconnect", true);
+            worker.execute(() -> startCore(lastStart));
         }
         return START_NOT_STICKY;
     }
@@ -134,14 +144,71 @@ public class McatVpnService extends VpnService {
             });
             core.startLoop(config, tun.getFd());
             main.post(() -> {
-                if (!stopping) state = "running";
+                if (!stopping) {
+                    state = "running";
+                    failedChecks = 0;
+                    if (reconnectEnabled) scheduleHealth(10000);
+                }
             });
         } catch (MissingApp error) {
             main.post(() -> finish("error: Приложение недоступно: " + error.getMessage()));
         } catch (Exception | LinkageError error) {
             Log.e("MCAT", "VPN startup failed (" + error.getClass().getSimpleName() + ")");
-            main.post(() -> finish("error: Не удалось запустить Xray/TUN на Android"));
+            main.post(() -> {
+                if (reconnectEnabled && reconnectAttempts > 0) scheduleRecovery();
+                else finish("error: Не удалось запустить Xray/TUN на Android");
+            });
         }
+    }
+
+    // Run checks on the service worker, independent of the Qt Activity.
+    // Never use the system proxy or treat a successful TCP handshake as healthy.
+    private void scheduleHealth(long delay) {
+        main.removeCallbacks(watchdog);
+        if (!stopping && reconnectEnabled) main.postDelayed(watchdog, delay);
+    }
+
+    private void checkHealth() {
+        if (stopping || !reconnectEnabled || !"running".equals(state)) return;
+        worker.execute(() -> {
+            boolean healthy = false;
+            java.net.HttpURLConnection connection = null;
+            try {
+                java.net.Proxy proxy = new java.net.Proxy(java.net.Proxy.Type.HTTP,
+                    new java.net.InetSocketAddress("127.0.0.1", 10809));
+                connection = (java.net.HttpURLConnection) new java.net.URL(
+                    "https://www.gstatic.com/generate_204").openConnection(proxy);
+                connection.setConnectTimeout(6000);
+                connection.setReadTimeout(6000);
+                connection.setInstanceFollowRedirects(false);
+                connection.setUseCaches(false);
+                healthy = connection.getResponseCode() == 204;
+            } catch (Exception error) { /* Connectivity failure, no credentials logged. */ }
+            finally { if (connection != null) connection.disconnect(); }
+            final boolean ok = healthy;
+            main.post(() -> {
+                if (stopping || !"running".equals(state)) return;
+                if (ok) { failedChecks = 0; reconnectAttempts = 0; }
+                else if (++failedChecks >= 3) { scheduleRecovery(); return; }
+                scheduleHealth(10000);
+            });
+        });
+    }
+
+    private void scheduleRecovery() {
+        if (stopping || !reconnectEnabled) return;
+        main.removeCallbacks(watchdog);
+        main.removeCallbacks(retry);
+        if (reconnectAttempts >= 6) {
+            finish("error: Переподключение остановлено · подключитесь вручную");
+            return;
+        }
+        state = "reconnecting";
+        long delay = Math.min(60, 2L << reconnectAttempts++) * 1000;
+        worker.execute(() -> {
+            cleanup();
+            main.post(() -> { if (!stopping) main.postDelayed(retry, delay); });
+        });
     }
 
     private void cleanup() {
@@ -165,6 +232,8 @@ public class McatVpnService extends VpnService {
     private void finish(String result) {
         if (stopping) return;
         stopping = true;
+        main.removeCallbacks(watchdog);
+        main.removeCallbacks(retry);
         terminalState = result;
         state = "stopping";
         worker.execute(() -> {
@@ -186,6 +255,8 @@ public class McatVpnService extends VpnService {
 
     @Override public void onDestroy() {
         stopping = true;
+        main.removeCallbacks(watchdog);
+        main.removeCallbacks(retry);
         state = "stopping";
         worker.execute(() -> {
             cleanup();

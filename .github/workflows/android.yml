@@ -17,11 +17,41 @@ jobs:
   android:
     runs-on: windows-2022
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '21'
+      - name: Validate Android signing secrets
+        shell: pwsh
+        env:
+          KEYSTORE: ${{ secrets.MCAT_ANDROID_KEYSTORE_B64 }}
+          STORE_PASS: ${{ secrets.MCAT_ANDROID_STORE_PASSWORD }}
+          KEY_PASS: ${{ secrets.MCAT_ANDROID_KEY_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.MCAT_ANDROID_KEY_ALIAS }}
+        run: |
+          $required = @{
+            KEYSTORE = 'MCAT_ANDROID_KEYSTORE_B64'
+            STORE_PASS = 'MCAT_ANDROID_STORE_PASSWORD'
+            KEY_PASS = 'MCAT_ANDROID_KEY_PASSWORD'
+            KEY_ALIAS = 'MCAT_ANDROID_KEY_ALIAS'
+          }
+          foreach ($name in $required.Keys) {
+            if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($name))) {
+              throw "Missing Android signing secret: $($required[$name])"
+            }
+          }
+          try {
+            $bytes = [Convert]::FromBase64String($env:KEYSTORE)
+          } catch { throw 'MCAT_ANDROID_KEYSTORE_B64 is not valid Base64' }
+          if ($bytes.Length -eq 0) { throw 'Android keystore is empty' }
+          $key = Join-Path $env:RUNNER_TEMP 'mcat-signing-check.jks'
+          try {
+            [IO.File]::WriteAllBytes($key, $bytes)
+            $keytool = Join-Path $env:JAVA_HOME 'bin/keytool.exe'
+            & $keytool -list -keystore $key '-storepass:env' STORE_PASS -alias "$env:KEY_ALIAS" | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw 'Android keystore, store password or alias is invalid' }
+          } finally { Remove-Item -LiteralPath $key -Force -ErrorAction SilentlyContinue }
       - uses: android-actions/setup-android@v4.0.4
       - name: Prepare Android SDK and NDK
         shell: pwsh
@@ -44,16 +74,28 @@ jobs:
           $cache = Join-Path $env:RUNNER_TEMP mcat-vcpkg-binaries
           New-Item -ItemType Directory -Force -Path $cache | Out-Null
           "VCPKG_BINARY_SOURCES=clear;files,$cache,readwrite" >> $env:GITHUB_ENV
-      - name: Cache vcpkg binaries
-        uses: actions/cache@v4
+      - name: Restore vcpkg binaries
+        id: vcpkg-cache
+        uses: actions/cache/restore@v5
         with:
           path: ${{ runner.temp }}/mcat-vcpkg-binaries
           key: mcat-vcpkg-v1-windows-2022-arm64-android-ndk30.0.16248370-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'vcpkg-ports/**', 'CMakePresets.json') }}
-      - name: Build APK
+          restore-keys: |
+            mcat-vcpkg-v1-windows-2022-arm64-android-ndk30.0.16248370-
+      - name: Configure Android with vcpkg
         shell: pwsh
         run: |
           cmake --preset android-vcpkg "-DQT_ANDROID_DEPLOYMENT_TYPE=Release"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Save vcpkg binaries
+        if: steps.vcpkg-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: ${{ runner.temp }}/mcat-vcpkg-binaries
+          key: ${{ steps.vcpkg-cache.outputs.cache-primary-key }}
+      - name: Build APK
+        shell: pwsh
+        run: |
           cmake --build --preset android-vcpkg
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Sign release APK
@@ -67,15 +109,27 @@ jobs:
           $files = @(Get-ChildItem build/android-vcpkg -Recurse -Filter '*.apk' | Where-Object { $_.Directory.Name -eq 'release' })
           if ($files.Count -ne 1) { throw 'Expected one release APK' }
           $key = Join-Path $env:RUNNER_TEMP mcat-signing.jks
-          $signer = Join-Path $env:ANDROID_HOME 'build-tools/37.0.0/apksigner.bat'
+          $signer = Join-Path $env:ANDROID_HOME 'build-tools/37.0.0/lib/apksigner.jar'
+          $java = Join-Path $env:JAVA_HOME 'bin/java.exe'
+          $output = Join-Path $env:GITHUB_WORKSPACE 'MCAT-Android-arm64.apk'
+          if (!(Test-Path -LiteralPath $signer -PathType Leaf)) { throw 'apksigner.jar not found' }
           try {
             [IO.File]::WriteAllBytes($key, [Convert]::FromBase64String($env:KEYSTORE))
-            & $signer sign --ks $key --ks-key-alias $env:KEY_ALIAS --ks-pass env:STORE_PASS --key-pass env:KEY_PASS --out MCAT-Android-arm64.apk $files[0].FullName
-            if ($LASTEXITCODE) { exit $LASTEXITCODE }
-            & $signer verify --verbose MCAT-Android-arm64.apk
-            if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          } finally { Remove-Item $key -ErrorAction SilentlyContinue }
-      - uses: actions/upload-artifact@v4
+            $signArgs = @(
+              '-jar', $signer, 'sign',
+              '--ks', $key,
+              '--ks-key-alias', $env:KEY_ALIAS,
+              '--ks-pass', 'env:STORE_PASS',
+              '--key-pass', 'env:KEY_PASS',
+              '--in', $files[0].FullName,
+              '--out', $output
+            )
+            & $java @signArgs
+            if ($LASTEXITCODE -ne 0) { throw "APK signing failed: $LASTEXITCODE" }
+            & $java -jar $signer verify --verbose $output
+            if ($LASTEXITCODE -ne 0) { throw "APK verification failed: $LASTEXITCODE" }
+          } finally { Remove-Item -LiteralPath $key -Force -ErrorAction SilentlyContinue }
+      - uses: actions/upload-artifact@v6
         with:
           name: MCAT-Signed-APK
           path: MCAT-Android-arm64.apk

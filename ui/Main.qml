@@ -70,7 +70,7 @@ ApplicationWindow {
                     Rectangle { anchors.fill: parent; radius: width/2; color: "transparent"; border.color: mcat.online ? "#315b50" : Qt.darker(appearance.accentColor, 1.8); border.width: 1 }
                     Button {
                         id: power; anchors.centerIn: parent; width: 148; height: 148
-                        text: mcat.busy ? "Отключить" : "Подключить"; Accessible.name: text; enabled: mcat.busy || !mcat.checkingRoutes
+                        text: mcat.busy ? "Отключить" : "Подключить"; Accessible.name: text; enabled: mcat.busy || (!mcat.checkingRoutes && !mcat.subscriptionBusy)
                         background: Rectangle { radius: width/2; color: mcat.online ? "#254e43" : Qt.tint(win.panel, Qt.rgba(appearance.accentColor.r, appearance.accentColor.g, appearance.accentColor.b, 0.18)); border.color: mcat.online ? "#86e6b6" : appearance.accentColor; border.width: 2 }
                         contentItem: Canvas {
                             id: powerGlyph
@@ -97,8 +97,8 @@ ApplicationWindow {
                     Layout.leftMargin: 16; Layout.rightMargin: 16; implicitHeight: speedCol.implicitHeight+28
                     ColumnLayout { id: speedCol; anchors.fill: parent; anchors.margins: 14; spacing: 12
                         RowLayout { Layout.fillWidth: true
-                            ColumnLayout { Layout.fillWidth: true; Small {text:"↓ Загрузка"} Label {text:mcat.speedDown; font.pixelSize:19;color:appearance.accentColor} }
-                            ColumnLayout { Layout.fillWidth: true; Small {text:"↑ Отдача"} Label {text:mcat.speedUp; font.pixelSize:19;color:"#86e7b7"} }
+                            ColumnLayout { Layout.fillWidth: true; Small {text:"↓ VPN · загрузка"} Label {text:mcat.speedDown; font.pixelSize:19;color:appearance.accentColor} }
+                            ColumnLayout { Layout.fillWidth: true; Small {text:"↑ VPN · отдача"} Label {text:mcat.speedUp; font.pixelSize:19;color:"#86e7b7"} }
                         }
                         Rectangle { Layout.fillWidth: true; height: 1; color: "#364151" }
                         RowLayout { Layout.fillWidth: true; Small { text: "Выходной IP (прокси)"; Layout.fillWidth: true } Label { text:mcat.ip; font.pixelSize:14 } }
@@ -114,12 +114,24 @@ ApplicationWindow {
             ColumnLayout { width:routes.availableWidth; spacing:12
                 Label { text:"VPN-профили"; font.pixelSize:23; font.bold:true; Layout.leftMargin:16; Layout.topMargin:16 }
                 Small { text:"VLESS: WS/XHTTP + TLS или TCP/RAW + REALITY (Vision). Один профиль на строку."; Layout.fillWidth:true; Layout.leftMargin:16; Layout.rightMargin:16 }
+                Card {
+                    Layout.leftMargin:16; Layout.rightMargin:16; implicitHeight:subscriptionCol.implicitHeight+24
+                    ColumnLayout { id:subscriptionCol; anchors.fill:parent; anchors.margins:12; spacing:6
+                        Label { text:"Персональный доступ"; font.bold:true; Layout.fillWidth:true }
+                        Small { text:mcat.subscriptionActive ? "Подписка активна · профили обновляются при запуске" : "Вставьте персональную HTTPS-ссылку от администратора"; Layout.fillWidth:true }
+                        TextField { id:subscriptionInput; placeholderText:"HTTPS-ключ доступа"; echoMode:TextInput.Password; Layout.fillWidth:true; enabled:!mcat.busy && !mcat.subscriptionBusy && !mcat.checkingRoutes; inputMethodHints:Qt.ImhSensitiveData | Qt.ImhNoPredictiveText | Qt.ImhNoAutoUppercase }
+                        Button { text:"Активировать"; Layout.fillWidth:true; enabled:subscriptionInput.text.length>0 && !mcat.busy && !mcat.subscriptionBusy && !mcat.checkingRoutes; onClicked:{mcat.activateSubscription(subscriptionInput.text);subscriptionInput.clear()} }
+                        Button { text:"Обновить подписку"; visible:mcat.subscriptionActive; Layout.fillWidth:true; enabled:!mcat.busy && !mcat.subscriptionBusy && !mcat.checkingRoutes; onClicked:mcat.refreshSubscription() }
+                        Button { text:"Удалить подписку"; visible:mcat.subscriptionActive; Layout.fillWidth:true; enabled:!mcat.busy && !mcat.subscriptionBusy && !mcat.checkingRoutes; onClicked:mcat.removeSubscription() }
+                        Small { text:mcat.subscriptionStatus; visible:text.length>0; Layout.fillWidth:true }
+                    }
+                }
                 Button {
                     text: "Добавить из буфера обмена"
                     Layout.fillWidth: true
                     Layout.leftMargin: 16
                     Layout.rightMargin: 16
-                    enabled: !mcat.busy && !mcat.checkingRoutes
+                    enabled: !mcat.busy && !mcat.checkingRoutes && !mcat.subscriptionBusy
                     onClicked: mcat.importClipboard()
                 }
                 Shortcut { sequence: StandardKey.Paste; enabled: win.tab === 1 && !mcat.busy && !mcat.checkingRoutes; onActivated: mcat.importClipboard() }
@@ -131,12 +143,12 @@ ApplicationWindow {
                     delegate: Card { required property var modelData; required property int index; Layout.leftMargin:16; Layout.rightMargin:16; implicitHeight:rowCol.implicitHeight+24
                         ColumnLayout { id:rowCol; anchors.fill:parent; anchors.margins:12; spacing:4
                             Label {text:modelData.title; font.bold:true; Layout.fillWidth:true; elide:Text.ElideRight }
-                            Small {text:modelData.host+" · "+modelData.transport; Layout.fillWidth:true}
+                            Small {text:modelData.host+" · "+modelData.transport+(modelData.managed ? " · Подписка" : ""); Layout.fillWidth:true}
                             Small {text:"TCP до сервера: "+modelData.endpoint; Layout.fillWidth:true}
                             Small {text:"HTTPS до подключения: "+modelData.preflight; Layout.fillWidth:true}
                             Small {text:"HTTPS через активный маршрут: "+modelData.health+" · За месяц: "+modelData.traffic; Layout.fillWidth:true}
                             Button { text:"Проверить HTTPS"; enabled:!mcat.busy && !mcat.checkingRoutes; onClicked:mcat.checkRoutes(index) }
-                            RowLayout { Button{text:"↑";enabled:!mcat.busy&&index>0;onClicked:mcat.move(index,-1)} Button{text:"↓";enabled:!mcat.busy&&index<mcat.profiles.length-1;onClicked:mcat.move(index,1)} Item{Layout.fillWidth:true} Button{text:"Удалить";enabled:!mcat.busy && !mcat.checkingRoutes;onClicked:mcat.remove(index)} }
+                            RowLayout { Button{text:"↑";enabled:!modelData.managed&&!mcat.busy&&index>0;onClicked:mcat.move(index,-1)} Button{text:"↓";enabled:!modelData.managed&&!mcat.busy&&index<mcat.profiles.length-1;onClicked:mcat.move(index,1)} Item{Layout.fillWidth:true} Button{text:"Удалить";enabled:!modelData.managed&&!mcat.busy && !mcat.checkingRoutes && !mcat.subscriptionBusy;onClicked:mcat.remove(index)} }
                         }
                     }
                 }
@@ -214,6 +226,9 @@ ApplicationWindow {
                         Button {visible:!mcat.android;text:"Выбрать Xray…";enabled:!mcat.busy;onClicked:chooser.open()}
                         Small {visible: mcat.mode === "tun";text:"MTU · изменение после переподключения"}
                         SpinBox {visible: mcat.mode === "tun";from:1280;to:9000;stepSize:20;value:mcat.mtu;editable:true;enabled:!mcat.busy;onValueModified:mcat.mtu=value;Layout.fillWidth:true}
+                        Switch {text:"Автоматическое переподключение";checked:mcat.autoReconnect;enabled:!mcat.busy;onToggled:mcat.autoReconnect=checked;Layout.fillWidth:true}
+                        Small {text:"Восстановление после нескольких неудачных HTTPS-проверок. Ручное отключение отменяет повторы. Не является Kill Switch.";Layout.fillWidth:true}
+                        Small {visible:mcat.android;text:"Android: добавьте MCAT VPN в шторке быстрых настроек. При включении откроется приложение.";Layout.fillWidth:true}
                         Switch {visible: mcat.mode === "tun";text:"Блокировать QUIC (UDP 443)";checked:mcat.blockQuic;enabled:!mcat.busy;onToggled:mcat.blockQuic=checked;Layout.fillWidth:true}
                         Switch {visible: mcat.mode === "tun";text:"DNS: только IPv4-ответы";checked:mcat.ipv4Dns;enabled:!mcat.busy;onToggled:mcat.ipv4Dns=checked;Layout.fillWidth:true}
                         Switch {visible: !mcat.android && mcat.mode === "tun";text:"WFP: защита при активном TUN";checked:mcat.strict;enabled:!mcat.busy;onToggled:mcat.strict=checked;Layout.fillWidth:true}

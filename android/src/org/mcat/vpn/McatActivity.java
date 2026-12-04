@@ -21,6 +21,14 @@ public class McatActivity extends QtActivity {
     private static boolean routeProbeActive;
     private Intent pendingStart;
     private boolean awaitingPermission;
+    private static volatile long tileStartUntil;
+    static void requestTileStart() { tileStartUntil = android.os.SystemClock.elapsedRealtime() + 30000; }
+    public static boolean consumeTileStart() {
+        long until = tileStartUntil;
+        tileStartUntil = 0;
+        return until > android.os.SystemClock.elapsedRealtime();
+    }
+
 
     @Override public void onCreate(Bundle bundle) {
         super.onCreate(bundle);
@@ -35,7 +43,7 @@ public class McatActivity extends QtActivity {
         super.onDestroy();
     }
 
-    public static void requestStart(String config, int splitMode, String apps) {
+    public static void requestStart(String config, int splitMode, String apps, boolean reconnect) {
         McatActivity activity = instance;
         if (activity == null) {
             McatVpnService.state = "error: Android Activity недоступна";
@@ -49,17 +57,17 @@ public class McatActivity extends QtActivity {
             }
             McatVpnService.state = "starting";
         }
-        activity.runOnUiThread(() -> activity.prepareVpn(config, splitMode, apps));
+        activity.runOnUiThread(() -> activity.prepareVpn(config, splitMode, apps, reconnect));
     }
 
-    private void prepareVpn(String config, int splitMode, String apps) {
+    private void prepareVpn(String config, int splitMode, String apps, boolean reconnect) {
         if (instance != this || awaitingPermission || McatVpnService.instance != null) {
             McatVpnService.state = "error: Android VPN ещё занят";
             return;
         }
 
         pendingStart = new Intent(this, McatVpnService.class).setAction("start")
-            .putExtra("config", config).putExtra("splitMode", splitMode).putExtra("apps", apps);
+            .putExtra("config", config).putExtra("splitMode", splitMode).putExtra("apps", apps).putExtra("reconnect", reconnect);
         try {
             Intent permission = VpnService.prepare(this);
             if (permission == null) {
@@ -98,8 +106,13 @@ public class McatActivity extends QtActivity {
     }
 
     public static void requestStop() {
+        tileStartUntil = 0;
         McatActivity activity = instance;
-        if (activity == null) return;
+        if (activity == null) {
+            McatVpnService service = McatVpnService.instance;
+            if (service != null) service.requestStop();
+            return;
+        }
         activity.runOnUiThread(() -> {
             if (activity.pendingStart != null) {
                 activity.pendingStart = null;
