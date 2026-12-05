@@ -6,8 +6,10 @@ Item {
     id: chart
     required property var ui
     property var samples: []
+    property double now: Date.now()
     implicitHeight: 104
     onSamplesChanged: plot.requestPaint()
+    onNowChanged: plot.requestPaint()
     Canvas {
         id: plot
         anchors.fill: parent
@@ -18,7 +20,7 @@ Item {
         onPaint: {
             const ctx = getContext("2d")
             ctx.clearRect(0,0,width,height)
-            if (width < 2 || height < 2) return
+            if (width < 5 || height < 16) return
             const top = 7, bottom = height - 7
             ctx.strokeStyle = "rgba(181,169,206,0.16)"
             ctx.lineWidth = 1
@@ -26,23 +28,24 @@ Item {
                 const y = top + (bottom-top)*i/3
                 ctx.beginPath(); ctx.moveTo(0,y); ctx.lineTo(width,y); ctx.stroke()
             }
-            const data = chart.samples
+            const data = History.trim(chart.samples, chart.now)
             if (!data.length) return
-            const max = History.scale(data), newest = data[data.length-1].time
+            const max = History.scale(data)
             function drawSeries(key, color) {
-                ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.lineJoin = "round"; ctx.lineCap = "round"
-                let prev = null
-                for (let i=0; i<data.length; ++i) {
-                    const s=data[i], v=s[key]
-                    if (v === null || !Number.isFinite(v)) { prev=null; continue }
-                    const x=(width-4)*(1-(newest-s.time)/60000)+2
-                    const y=bottom-(bottom-top)*v/max
-                    if (prev && s.time-prev.time<=2200) {
-                        ctx.beginPath(); ctx.moveTo(prev.x,prev.y); ctx.lineTo(x,y); ctx.stroke()
-                    } else {
-                        ctx.fillStyle=color; ctx.beginPath(); ctx.arc(x,y,1.5,0,Math.PI*2); ctx.fill()
+                ctx.strokeStyle = color; ctx.fillStyle = color
+                ctx.lineWidth = 2; ctx.lineJoin = "round"; ctx.lineCap = "round"
+                const segments = History.segments(data,key)
+                for (const segment of segments) {
+                    ctx.beginPath()
+                    for (let i=0; i<segment.length; ++i) {
+                        const s=segment[i]
+                        const x=(width-4)*(1-(chart.now-s.time)/History.windowMs)+2
+                        const y=bottom-(bottom-top)*s[key]/max
+                        if (segment.length===1) ctx.arc(x,y,1.5,0,Math.PI*2)
+                        else if (i===0) ctx.moveTo(x,y)
+                        else ctx.lineTo(x,y)
                     }
-                    prev={x:x,y:y,time:s.time}
+                    if (segment.length===1) ctx.fill(); else ctx.stroke()
                 }
             }
             drawSeries("down", "#86E7B7")

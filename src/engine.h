@@ -21,6 +21,7 @@ public:
         Degraded,
         Stopping
     };
+    int probeLatencyMs() const { return st == Online ? lastProbeMs : -1; }
     State state() const { return st; }
     bool busy() const { return st != Idle; }
     void start(const QString& exe, const QStringList& links, const Options& opt);
@@ -43,7 +44,8 @@ private:
     void finish();
     void drain();
     void restore();
-    QElapsedTimer startupClock;
+    QElapsedTimer startupClock, healthClock;
+    int lastProbeMs = -1;
     bool exitIpPending = false;
     void refreshExitIp();
     void resetRequests();

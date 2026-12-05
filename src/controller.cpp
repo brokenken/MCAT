@@ -750,14 +750,17 @@ void Controller::updateMetrics(QJsonObject d)
         delta = true;
         bucket[k] = bucket.value(k).toDouble() + du + dv;
     }
+    double downRate = -1.0, upRate = -1.0;
     if (valid)
     {
         previous = samples;
         metricsClock.start();
         if (delta && !reset && dt > 0.01 && dt <= 7)
         {
-            up = speed(u / dt);
-            down = speed(v / dt);
+            upRate = u / dt;
+            downRate = v / dt;
+            up = speed(upRate);
+            down = speed(downRate);
         }
         else
             up = down = "—";
@@ -770,6 +773,9 @@ void Controller::updateMetrics(QJsonObject d)
         previous.clear();
         metricsClock.invalidate();
     }
+    // One sample per actual Xray counter update, not per GUI focus/timer tick.
+    // Negative rates explicitly mark unavailable measurements.
+    emit trafficSample(downRate, upRate);
     emit changed();
 }
 

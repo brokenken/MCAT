@@ -99,23 +99,23 @@ ScrollView {
                     columns: page.wide ? 2 : 1
                     Layout.fillWidth: true; columnSpacing: 12; rowSpacing: 6
                     RowLayout {
-                        Layout.fillWidth: true; spacing:12
+                        Layout.fillWidth: true; Layout.minimumWidth: page.wide ? 260 : 0; Layout.preferredWidth: page.wide ? 300 : -1; spacing:12
                         ColumnLayout {
-                            Layout.fillWidth:true; Layout.preferredWidth:1; spacing:4
+                            Layout.fillWidth:true; Layout.minimumWidth: page.wide ? 120 : 0; Layout.preferredWidth: page.wide ? 140 : 1; spacing:4
                             Small { ui:page.ui; text:"↓ Загрузка"; color:"#86E7B7" }
-                            Label { text:mcat.online?mcat.speedDown:"—"; font.pixelSize:20; font.weight:Font.DemiBold; Layout.fillWidth:true; elide:Text.ElideRight }
+                            Label { text:mcat.busy?mcat.speedDown:"—"; font.pixelSize:20; font.weight:Font.DemiBold; Layout.fillWidth:true; fontSizeMode:Text.HorizontalFit; minimumPixelSize:12; wrapMode:Text.NoWrap }
                         }
                         Rectangle { Layout.fillHeight:true; Layout.preferredWidth:1; color:ui.outline }
                         ColumnLayout {
-                            Layout.fillWidth:true; Layout.preferredWidth:1; spacing:4
+                            Layout.fillWidth:true; Layout.minimumWidth: page.wide ? 120 : 0; Layout.preferredWidth: page.wide ? 140 : 1; spacing:4
                             Small { ui:page.ui; text:"↑ Отдача"; color:"#C4B5FD" }
-                            Label { text:mcat.online?mcat.speedUp:"—"; font.pixelSize:20; font.weight:Font.DemiBold; Layout.fillWidth:true; elide:Text.ElideRight }
+                            Label { text:mcat.busy?mcat.speedUp:"—"; font.pixelSize:20; font.weight:Font.DemiBold; Layout.fillWidth:true; fontSizeMode:Text.HorizontalFit; minimumPixelSize:12; wrapMode:Text.NoWrap }
                         }
                     }
                     SpeedChart {
-                        ui: page.ui; samples: ui.trafficHistory.samples
-                        Layout.fillWidth:true; Layout.preferredWidth: page.wide ? 240 : 1; Layout.preferredHeight: 60
-                        visible: !page.mobile || mcat.online
+                        ui: page.ui; samples: ui.trafficHistory.samples; now: ui.trafficHistory.now
+                        Layout.fillWidth:true; Layout.minimumWidth: page.wide ? 140 : 0; Layout.preferredWidth: page.wide ? 240 : -1; Layout.preferredHeight: 60
+                        visible: !page.mobile || mcat.busy
                     }
                 }
                 Small { ui:page.ui; text:"Выходной IP (прокси): "+(mcat.online?mcat.ip:"—"); Layout.fillWidth:true; wrapMode:Text.WrapAnywhere }

@@ -33,6 +33,8 @@ Engine::Engine(QObject* p) : QObject(p)
 Engine::~Engine() = default; // VPN service owns its lifecycle; closing the UI does not stop it.
 void Engine::set(State s, const QString& t)
 {
+    if (s != Online)
+        lastProbeMs = -1;
     st = s;
     emit status(t);
     emit changed();
@@ -88,6 +90,7 @@ void Engine::resetRequests()
         manager->clearConnectionCache();
     }
     probeBusy = metricsBusy = diagnosticBusy = exitIpPending = false;
+    lastProbeMs = -1;
 }
 void Engine::finish()
 {
@@ -173,6 +176,9 @@ void Engine::probe()
     int g = generation;
     QNetworkRequest req(QUrl("https://api.ipify.org"));
     req.setTransferTimeout(10000);
+    req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
+    req.setAttribute(QNetworkRequest::CacheLoadControlAttribute, QNetworkRequest::AlwaysNetwork);
+    healthClock.start();
     auto r = proxied.get(req);
     connect(r, &QNetworkReply::finished, this,
             [this, r, g]
@@ -182,10 +188,12 @@ void Engine::probe()
                     probeBusy = false;
                     auto s = QString::fromUtf8(r->readAll()).trimmed();
                     QHostAddress a;
-                    if (r->error() == QNetworkReply::NoError && a.setAddress(s))
+                    if (r->error() == QNetworkReply::NoError &&
+                        r->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() == 200 && a.setAddress(s))
                     {
                         try
                         {
+                            lastProbeMs = int(qMin<qint64>(healthClock.elapsed(), 60000));
                             emit ip(s);
                             set(Online, "Подключено");
                         }

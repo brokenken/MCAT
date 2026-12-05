@@ -101,6 +101,8 @@ Engine::~Engine()
 }
 void Engine::set(State s, const QString& text)
 {
+    if (s != Online)
+        lastProbeMs = -1;
     st = s;
     emit status(text);
     emit changed();
@@ -321,6 +323,7 @@ void Engine::resetRequests()
         manager->clearConnectionCache();
     }
     probeBusy = metricsBusy = diagnosticBusy = exitIpPending = false;
+    lastProbeMs = -1;
 }
 void Engine::finish()
 {
@@ -428,6 +431,7 @@ void Engine::probe()
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
     request.setAttribute(QNetworkRequest::CacheLoadControlAttribute, QNetworkRequest::AlwaysNetwork);
     request.setTransferTimeout(6000);
+    healthClock.start();
     auto* reply = proxied.get(request);
     connect(
         reply, &QNetworkReply::finished, this,
@@ -459,6 +463,7 @@ void Engine::probe()
                     emit log(
                         QString("HTTPS через прокси подтверждён через %1 мс от запуска").arg(startupClock.elapsed()));
                 }
+                lastProbeMs = int(qMin<qint64>(healthClock.elapsed(), 60000));
                 set(Online, "Подключено");
                 refreshExitIp();
             }

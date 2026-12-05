@@ -15,6 +15,7 @@ class Controller : public QObject
     Q_PROPERTY(QString ip READ ip NOTIFY changed)
     Q_PROPERTY(bool busy READ busy NOTIFY changed)
     Q_PROPERTY(bool online READ online NOTIFY changed)
+    Q_PROPERTY(int probeLatencyMs READ probeLatencyMs NOTIFY changed)
     Q_PROPERTY(bool android READ android CONSTANT)
     Q_PROPERTY(QVariantList profiles READ profiles NOTIFY changed)
     Q_PROPERTY(QStringList names READ names NOTIFY changed)
@@ -46,6 +47,7 @@ public:
     QString ip() const { return exitIp; }
     bool busy() const { return engine.busy() || reconnectTimer.isActive(); }
     bool online() const { return engine.state() == Engine::Online; }
+    int probeLatencyMs() const { return engine.probeLatencyMs(); }
     bool android() const;
     QVariantList profiles() const;
     QStringList names() const;
@@ -105,6 +107,7 @@ signals:
     void changed();
     void durationChanged();
     void splitChanged();
+    void trafficSample(double downBytesPerSecond, double upBytesPerSecond);
 
 private:
     void startConnection();

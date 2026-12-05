@@ -1,15 +1,18 @@
-const fs = require('fs'), vm = require('vm'), assert = require('assert');
-const q = {}; vm.createContext(q);
-vm.runInContext(fs.readFileSync(process.argv[2] || 'ui/ConnectionQuality.js','utf8'),q);
-assert.equal(q.color(false,20),'#EF4444');
-assert.equal(q.color(false,0),'#EF4444');
-assert.equal(q.color(true,-1),'#EF4444');
-assert.equal(q.color(true,NaN),'#EF4444');
+const fs = require('node:fs'), vm = require('node:vm'), assert = require('node:assert/strict'), path = require('node:path');
+const q = vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../ui/ConnectionQuality.js'),'utf8')+'\n({color,description,validDelay})');
+for(const v of [-1,undefined,NaN,null,0,50,250,600,2000]){
+  assert.equal(q.color(false,v),'#EF4444');
+  assert(q.description(false,v).includes('не подтверждено'));
+  assert.notEqual(q.color(true,v),'#EF4444');
+  assert(!q.description(true,v).includes('не подтверждено'));
+}
+for(const v of [-1,undefined,NaN,null]){
+  assert.equal(q.color(true,v),'#22C55E');
+  assert(q.description(true,v).includes('задержка не измерена'));
+}
 assert.equal(q.color(true,80),'#22C55E');
 assert.equal(q.color(true,250),'#F59E0B');
-assert.equal(q.color(true,600),'#EF4444');
+assert.equal(q.color(true,600),'#F05D38');
 assert.notEqual(q.color(true,150),q.color(true,80));
 assert.notEqual(q.color(true,450),q.color(true,250));
-assert(q.description(false,20).includes('не подтверждено'));
-for (const v of [10,80,150,250,450,600,1000]) console.log(v,q.color(true,v),q.description(true,v));
-console.log('PASS');
+console.log('PASS: confirmed state, missing latency, failed probe, latency gradient');

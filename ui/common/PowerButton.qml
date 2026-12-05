@@ -7,7 +7,7 @@ Item {
     readonly property var mcat: ui.backend
     property color animatedColor: ui.connectionColor
     Behavior on animatedColor { ColorAnimation { duration: 200 } }
-    readonly property color displayColor: (!mcat.online || mcat.probeLatencyMs < 0) ? "#EF4444" : animatedColor
+    readonly property color displayColor: !mcat.online ? "#EF4444" : animatedColor
     implicitWidth: 156; implicitHeight: 156
     Rectangle { id: halo; anchors.fill: parent; radius: width/2; color: Qt.rgba(powerRoot.displayColor.r,powerRoot.displayColor.g,powerRoot.displayColor.b,0.07); border.color: Qt.rgba(powerRoot.displayColor.r,powerRoot.displayColor.g,powerRoot.displayColor.b,0.20) }
     Rectangle { anchors.centerIn: parent; width: parent.width * 0.81; height: width; radius: width/2; color: Qt.rgba(powerRoot.displayColor.r,powerRoot.displayColor.g,powerRoot.displayColor.b,0.14); border.color: Qt.rgba(powerRoot.displayColor.r,powerRoot.displayColor.g,powerRoot.displayColor.b,0.28) }
