@@ -1,0 +1,15 @@
+const fs = require('fs'), vm = require('vm'), assert = require('assert');
+const q = {}; vm.createContext(q);
+vm.runInContext(fs.readFileSync(process.argv[2] || 'ui/ConnectionQuality.js','utf8'),q);
+assert.equal(q.color(false,20),'#EF4444');
+assert.equal(q.color(false,0),'#EF4444');
+assert.equal(q.color(true,-1),'#EF4444');
+assert.equal(q.color(true,NaN),'#EF4444');
+assert.equal(q.color(true,80),'#22C55E');
+assert.equal(q.color(true,250),'#F59E0B');
+assert.equal(q.color(true,600),'#EF4444');
+assert.notEqual(q.color(true,150),q.color(true,80));
+assert.notEqual(q.color(true,450),q.color(true,250));
+assert(q.description(false,20).includes('не подтверждено'));
+for (const v of [10,80,150,250,450,600,1000]) console.log(v,q.color(true,v),q.description(true,v));
+console.log('PASS');

@@ -1,0 +1,25 @@
+// Run with Node.js. Uses the exact production JS module, without Qt.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const code = fs.readFileSync(path.join(__dirname,'../ui/common/SpeedHistory.js'),'utf8');
+const h = vm.runInNewContext(code+'\n({bytesPerSecond,append,scale})');
+assert.equal(h.bytesPerSecond('12,48 МБ/с'),12480000);
+assert.equal(h.bytesPerSecond('1.5 КБ/с'),1500);
+assert.equal(h.bytesPerSecond('0.0 КБ/с'),0);
+assert.equal(h.bytesPerSecond('2 MB/s'),2000000);
+for (const value of ['—','',null,'-1 МБ/с','NaN','42 ms','2 Mbps']) assert.equal(h.bytesPerSecond(value),null);
+let samples=[];
+for(let i=0;i<100;i++) samples=h.append(samples,'1.2 МБ/с','—',i*1000);
+assert.equal(samples.length,60);
+assert.equal(samples[0].time,40000);
+assert.equal(samples[59].down,1200000);
+assert.equal(samples[59].up,null);
+assert.equal(h.scale(samples),1200000);
+samples=h.append(samples,'0 КБ/с','—',180000);
+assert.equal(samples.length,1);
+assert.equal(samples[0].down,0);
+assert.equal(h.append(samples,'—','—',1).length,1);
+assert.equal(h.scale([]),1000);
+console.log('PASS: speed conversion, invalid values, 60s window, gap, clock reset, scale');

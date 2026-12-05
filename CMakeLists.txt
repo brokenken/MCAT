@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(MCAT VERSION 4.5.0 LANGUAGES CXX)
+project(MCAT VERSION 4.5.1 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
@@ -71,6 +71,10 @@ elseif(WIN32)
   find_package(Qt6 REQUIRED COMPONENTS Widgets)
   target_sources(MCAT PRIVATE src/engine.cpp src/proxy.cpp)
   target_link_libraries(MCAT PRIVATE Qt6::Widgets wininet shell32 bcrypt crypt32)
+  enable_language(RC)
+  configure_file(ui/assets/mcat.rc.in "${CMAKE_CURRENT_BINARY_DIR}/mcat.rc" @ONLY)
+  set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/mcat.rc" PROPERTIES OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/ui/assets/mcat.ico")
+  target_sources(MCAT PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/mcat.rc")
   set_target_properties(MCAT PROPERTIES WIN32_EXECUTABLE TRUE)
 else()
   message(FATAL_ERROR "Supported targets: Windows and Android")
@@ -80,8 +84,70 @@ if(MSVC)
   target_compile_options(mcat_config PRIVATE /utf-8)
 endif()
 target_link_libraries(MCAT PRIVATE mcat_config Qt6::Gui Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::QuickDialogs2 Qt6::Network)
-set_source_files_properties(ui/Main.qml PROPERTIES QT_RESOURCE_ALIAS Main.qml)
-qt_add_qml_module(MCAT URI Mcat VERSION 1.0 QML_FILES ui/Main.qml)
+# Shared QML components and separate platform shells, one module.
+set(mcat_qml_files
+  ui/Main.qml
+  ui/android/AndroidShell.qml
+  ui/common/ActionButton.qml
+  ui/common/AppDialogs.qml
+  ui/common/Card.qml
+  ui/common/McatField.qml
+  ui/common/McatSwitch.qml
+  ui/common/NavButton.qml
+  ui/common/PageStack.qml
+  ui/common/PowerButton.qml
+  ui/common/ProfileRow.qml
+  ui/common/RouteCard.qml
+  ui/common/Small.qml
+  ui/common/SpeedChart.qml
+  ui/common/TrafficHistory.qml
+  ui/pages/HomePage.qml
+  ui/pages/JournalPage.qml
+  ui/pages/ProfilesPage.qml
+  ui/pages/RoutingPage.qml
+  ui/pages/SettingsPage.qml
+  ui/pages/SubscriptionPage.qml
+  ui/windows/WindowsShell.qml
+)
+foreach(qml_file IN LISTS mcat_qml_files)
+  get_filename_component(qml_alias "${qml_file}" NAME)
+  set_source_files_properties("${qml_file}" PROPERTIES QT_RESOURCE_ALIAS "${qml_alias}")
+endforeach()
+# Physical source folders stay separate; resource aliases are flat so all
+# types share the same implicit import and existing loadFromModule works.
+# Keep JS helpers as ordinary embedded resources so relative script imports
+# always resolve to the original source at qrc:/qt/qml/Mcat/<name>.
+set_source_files_properties(ui/ConnectionQuality.js PROPERTIES
+  QT_RESOURCE_ALIAS ConnectionQuality.js)
+set_source_files_properties(ui/common/SpeedHistory.js PROPERTIES
+  QT_RESOURCE_ALIAS SpeedHistory.js)
+qt_add_qml_module(MCAT URI Mcat VERSION 1.0
+  RESOURCE_PREFIX /qt/qml
+  NO_GENERATE_EXTRA_QMLDIRS
+  QML_FILES ${mcat_qml_files}
+  RESOURCES ui/ConnectionQuality.js ui/common/SpeedHistory.js)
+qt_add_resources(MCAT "mcat_brand" PREFIX "/mcat" BASE "${CMAKE_CURRENT_SOURCE_DIR}/ui/assets"
+  FILES
+    ui/assets/mascot.png
+    ui/assets/app.png
+    ui/assets/capybara-mono.png
+    ui/assets/world-dots.png
+    ui/assets/icons/chevron.png
+    ui/assets/icons/home-active.png
+    ui/assets/icons/home.png
+    ui/assets/icons/journal-active.png
+    ui/assets/icons/journal.png
+    ui/assets/icons/key-active.png
+    ui/assets/icons/key.png
+    ui/assets/icons/layers-active.png
+    ui/assets/icons/layers.png
+    ui/assets/icons/route-active.png
+    ui/assets/icons/route.png
+    ui/assets/icons/search.png
+    ui/assets/icons/server.png
+    ui/assets/icons/settings-active.png
+    ui/assets/icons/settings.png
+)
 qt_finalize_executable(MCAT)
 
 if(WIN32 AND mcat_vcpkg)

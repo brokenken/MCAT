@@ -7,7 +7,7 @@
     {
       "name": "qtbase",
       "default-features": false,
-      "features": ["gui", "network"]
+      "features": ["gui", "network", "png"]
     },
     {
       "name": "qtbase",
