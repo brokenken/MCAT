@@ -57,8 +57,6 @@ int main(int argc, char** argv)
 #ifdef Q_OS_WIN
         SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
 #endif
-        // Native Windows QPA is guaranteed by deployment; software scene graph
-        // rendering does not require the optional offscreen platform plugin.
         if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM"))
         {
 #ifdef Q_OS_WIN
@@ -114,7 +112,6 @@ int main(int argc, char** argv)
     app.setApplicationName(smoke ? "MCAT-QmlSmoke" : "MCAT");
     QQuickStyle::setStyle("Material");
     QLockFile lock(dataPath() + "/mcat-v4.lock");
-    // During UAC handoff the previous instance still owns the lock until it exits.
     const int lockWaitMs = app.arguments().contains("--elevated-restart") ? 10000 : 0;
     if (!lock.tryLock(lockWaitMs))
         return 2;
