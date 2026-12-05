@@ -1,7 +1,10 @@
 name: Windows CI
 on:
-  workflow_dispatch:
   workflow_call:
+    inputs:
+      tests_only:
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -11,6 +14,37 @@ jobs:
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+      - uses: actions/setup-java@v5
+        if: inputs.tests_only
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Compile Android security unit tests
+        if: inputs.tests_only
+        shell: pwsh
+        run: |
+          mvn -B dependency:get "-Dartifact=org.json:json:20250517" "-Dtransitive=false"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $jar = Join-Path $HOME '.m2/repository/org/json/json/20250517/json-20250517.jar'
+          if (!(Test-Path $jar)) { throw 'JSON test dependency missing' }
+          New-Item -ItemType Directory -Force build/android-security-tests | Out-Null
+          javac -encoding UTF-8 -cp $jar -d build/android-security-tests android/src/org/mcat/vpn/McatUidPolicy.java android/src/org/mcat/vpn/McatCoreConfig.java android/src/org/mcat/vpn/McatProxyProbe.java tests/android/McatUidPolicyTest.java tests/android/McatCoreConfigTest.java tests/android/McatProxyProbeTest.java
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Run Android security unit tests
+        if: inputs.tests_only
+        shell: pwsh
+        run: |
+          $jar = Join-Path $HOME '.m2/repository/org/json/json/20250517/json-20250517.jar'
+          $classpath = "build/android-security-tests;$jar"
+          java -cp $classpath org.mcat.vpn.McatUidPolicyTest
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          java -cp $classpath org.mcat.vpn.McatCoreConfigTest
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          java -cp $classpath org.mcat.vpn.McatProxyProbeTest
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Prepare vcpkg
         shell: pwsh
         run: |
@@ -45,17 +79,47 @@ jobs:
         with:
           path: ${{ runner.temp }}/mcat-vcpkg-binaries
           key: ${{ steps.vcpkg-cache.outputs.cache-primary-key }}
-      - name: Build, test and package
+      - name: Compile Windows test targets
+        if: inputs.tests_only
         shell: pwsh
         run: |
-          cmake --build --preset windows-vcpkg
+          cmake --build --preset windows-vcpkg --target config_test proxy_policy_test recovery_policy_test profile_vault_test MCAT
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          ctest --preset windows-vcpkg
+      - name: Run Windows CTest (including both QML shells)
+        if: inputs.tests_only
+        shell: pwsh
+        run: |
+          $offscreen = 'build/windows-vcpkg/runtime/Release/plugins/platforms/qoffscreen.dll'
+          if (!(Test-Path $offscreen)) { throw "Offscreen Qt platform plugin missing: $offscreen" }
+          $raw = ctest --preset windows-vcpkg --show-only=json-v1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $plan = ($raw -join "`n") | ConvertFrom-Json
+          foreach ($name in @('config_test','proxy_policy_test','recovery_policy_test','profile_vault_test','qml_smoke_test','qml_mobile_shell_test','connection_quality_test','speed_history_test')) {
+            if ($plan.tests.name -notcontains $name) { throw "Required test missing: $name" }
+          }
+          ctest --preset windows-vcpkg --output-on-failure --verbose --no-tests=error
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Upload CTest logs
+        if: always() && inputs.tests_only
+        uses: actions/upload-artifact@v6
+        with:
+          name: MCAT-CTest-logs
+          path: build/windows-vcpkg/Testing/Temporary/
+          if-no-files-found: warn
+      - name: Build Windows release
+        if: ${{ !inputs.tests_only }}
+        shell: pwsh
+        run: |
+          cmake --build --preset windows-vcpkg --target MCAT
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Package Windows runtime
+        if: ${{ !inputs.tests_only }}
+        shell: pwsh
+        run: |
           cmake --install build/windows-vcpkg --config Release --prefix dist/MCAT
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Build Windows installer
-        if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
+        if: ${{ !inputs.tests_only && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) }}
         shell: pwsh
         run: |
           $projectVersion = [regex]::Match(
@@ -70,12 +134,13 @@ jobs:
           & "${env:ProgramFiles(x86)}/Inno Setup 6/ISCC.exe" "/DReleaseVersion=$version" packaging/windows.iss
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v6
-        if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
+        if: ${{ !inputs.tests_only && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) }}
         with:
           name: MCAT-Setup
           path: release/MCAT-Windows-x64-Setup.exe
           if-no-files-found: error
       - uses: actions/upload-artifact@v6
+        if: ${{ !inputs.tests_only }}
         with:
           name: MCAT-Windows
           path: dist/MCAT

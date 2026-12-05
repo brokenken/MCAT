@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(MCAT VERSION 4.6.0 LANGUAGES CXX)
+project(MCAT VERSION 4.5.3 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
@@ -33,10 +33,10 @@ endif()
 target_compile_definitions(MCAT PRIVATE MCAT_VERSION="${PROJECT_VERSION}" MCAT_REPO="${MCAT_RELEASE_REPOSITORY}")
 if(ANDROID)
   set(android_package_dir "${CMAKE_CURRENT_SOURCE_DIR}/android")
-  set(android_min_sdk 26)
+  set(android_min_sdk 29)
   if(mcat_vcpkg)
     set(android_package_dir "${CMAKE_CURRENT_BINARY_DIR}/mcat-android-package")
-    set(android_min_sdk 28)
+    set(android_min_sdk 29)
     file(GLOB_RECURSE android_package_files CONFIGURE_DEPENDS
       RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}/android"
       "${CMAKE_CURRENT_SOURCE_DIR}/android/*")
@@ -51,7 +51,8 @@ if(ANDROID)
     message(FATAL_ERROR "Download AndroidLibXrayLite v26.11.9 libv2ray.aar into android/libs (see README).")
   endif()
   target_sources(MCAT PRIVATE src/engine_android.cpp)
-  math(EXPR android_version_code "${PROJECT_VERSION_MAJOR} * 1000000 + ${PROJECT_VERSION_MINOR} * 1000 + ${PROJECT_VERSION_PATCH}")
+  # The display version was renumbered; never downgrade an installed Android APK.
+  set(android_version_code 4006001)
   set_target_properties(MCAT PROPERTIES
     QT_ANDROID_VERSION_CODE "${android_version_code}"
     QT_ANDROID_VERSION_NAME "${PROJECT_VERSION}"
@@ -207,7 +208,10 @@ if(NOT ANDROID)
   add_test(NAME profile_vault_test COMMAND profile_vault_test)
   add_test(NAME qml_smoke_test COMMAND $<TARGET_FILE:MCAT> --qml-smoke-test)
   add_test(NAME qml_mobile_shell_test COMMAND $<TARGET_FILE:MCAT> --qml-smoke-test --qml-smoke-mobile)
-  set_tests_properties(qml_smoke_test qml_mobile_shell_test PROPERTIES RUN_SERIAL TRUE TIMEOUT 25 ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
+  set_tests_properties(qml_smoke_test qml_mobile_shell_test PROPERTIES
+    RUN_SERIAL TRUE TIMEOUT 25
+    WORKING_DIRECTORY "$<TARGET_FILE_DIR:MCAT>"
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QSG_RENDER_LOOP=basic;QT_FORCE_STDERR_LOGGING=1;QML_DISABLE_DISK_CACHE=1")
   find_program(MCAT_NODE_EXECUTABLE node)
   if(MCAT_NODE_EXECUTABLE)
     add_test(NAME connection_quality_test COMMAND "${MCAT_NODE_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/connection_quality_test.js")

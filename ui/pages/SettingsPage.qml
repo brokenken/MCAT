@@ -84,7 +84,7 @@ ScrollView {
                 McatSwitch { ui: page.ui;visible: mcat.mode === "tun";text:"Блокировать QUIC (UDP 443)";checked:mcat.blockQuic;enabled:!mcat.busy;onToggled:mcat.blockQuic=checked;Layout.fillWidth:true}
                 McatSwitch { ui: page.ui;visible: mcat.mode === "tun";text:"DNS: только IPv4-ответы";checked:mcat.ipv4Dns;enabled:!mcat.busy;onToggled:mcat.ipv4Dns=checked;Layout.fillWidth:true}
                 McatSwitch { ui: page.ui;visible: !mcat.android && mcat.mode === "tun";text:"WFP: защита при активном TUN";checked:mcat.strict;enabled:!mcat.busy;onToggled:mcat.strict=checked;Layout.fillWidth:true}
-                Small { ui: page.ui;text:mcat.android?"Android: сам MCAT исключён из VPN. Always-on и постоянная блокировка не поддерживаются.":"Windows TUN требует прав администратора. WFP не является постоянным kill switch.";Layout.fillWidth:true}
+                Small { ui: page.ui;text:mcat.android?"Android 10+: строгая проверка UID, неизвестные соединения блокируются. Внутренний прокси защищён паролем. Метрики маршрутов временно недоступны. Always-on и системный Kill Switch пока не поддерживаются.":"Windows TUN требует прав администратора. WFP не является постоянным kill switch.";Layout.fillWidth:true}
             }
         }
         ActionButton { ui: page.ui;text:"Тест Download / Upload (прокси)";Layout.fillWidth:true;Layout.leftMargin:16;Layout.rightMargin:16;enabled:mcat.busy;onClicked:{mcat.diagnose();ui.tab=5}}

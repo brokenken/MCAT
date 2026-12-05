@@ -52,6 +52,10 @@ private:
     void probeEndpoint(int endpoint, int session);
     QString healthSummary = "HTTPS: проверка ещё не выполнялась";
     void resetRequests();
+#ifdef Q_OS_ANDROID
+    bool syncAndroidProxy();
+    QString androidProxySecret;
+#endif
 #ifndef Q_OS_ANDROID
     QProcess validator;
     QString validationFile;

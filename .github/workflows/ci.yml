@@ -2,13 +2,21 @@ name: MCAT CI
 on:
   push:
     branches: [main]
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
+  tests:
+    name: Required Windows + Android security tests
+    uses: ./.github/workflows/windows.yml
+    with:
+      tests_only: true
   windows:
+    needs: tests
     name: Windows Release
     uses: ./.github/workflows/windows.yml
   android:
+    needs: tests
     name: Android Release
     uses: ./.github/workflows/android.yml
     secrets:

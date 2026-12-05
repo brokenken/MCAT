@@ -37,13 +37,16 @@ bool Controller::android() const
 #ifdef Q_OS_ANDROID
     return true;
 #else
-    return false;
+    return QCoreApplication::arguments().contains("--qml-smoke-test") && QCoreApplication::arguments().contains("--qml-smoke-mobile");
 #endif
 }
 Controller::Controller(QObject* p) : QObject(p)
 {
     file = dataPath() + "/settings-v4.json";
     opt.android = android();
+    // Smoke tests use the real backend's public properties, but never touch
+    // DPAPI, profile persistence, subscriptions or system proxy dialogs.
+    if (QCoreApplication::arguments().contains("--qml-smoke-test")) return;
     try
     {
         auto source = file;
@@ -216,6 +219,7 @@ Controller::Controller(QObject* p) : QObject(p)
 }
 Controller::~Controller()
 {
+    if (QCoreApplication::arguments().contains("--qml-smoke-test")) return;
     desiredConnection = false;
     reconnectTimer.stop();
     engine.disconnect(this);
@@ -242,6 +246,7 @@ Controller::~Controller()
 }
 bool Controller::save()
 {
+    if (QCoreApplication::arguments().contains("--qml-smoke-test")) return true;
     if (storageLocked)
         return false;
     const auto oldSettings = settings;

@@ -56,7 +56,7 @@ ApplicationWindow {
         property color accentColor: "#8B5CF6"
         property bool purpleThemeMigrated: false
         property bool referenceThemeMigrated: false
-        property bool mascotAnimation: true
+        property bool mascotAnimation: !qmlSmokeTest
         property string repository: releaseRepository
     }
     Component.onCompleted: Qt.callLater(function () {

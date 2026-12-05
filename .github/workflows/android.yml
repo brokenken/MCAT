@@ -1,6 +1,5 @@
 name: Android release APK
 on:
-  workflow_dispatch:
   workflow_call:
     secrets:
       MCAT_ANDROID_KEYSTORE_B64:

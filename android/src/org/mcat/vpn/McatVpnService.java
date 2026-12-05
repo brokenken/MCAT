@@ -7,6 +7,17 @@ import android.app.PendingIntent;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.net.VpnService;
+import android.net.ConnectivityManager;
+import android.net.InetAddresses;
+import android.os.Build;
+import android.os.Process;
+import android.system.OsConstants;
+import java.net.InetSocketAddress;
+import java.util.HashSet;
+import java.util.Set;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.IntentFilter;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.ParcelFileDescriptor;
@@ -24,6 +35,23 @@ public class McatVpnService extends VpnService {
     static volatile String state = "idle";
     static volatile McatVpnService instance;
     static volatile long sessionStartedAt;
+    private volatile String proxySecret = "";
+    public static String sessionProxySecret() {
+        McatVpnService service = instance;
+        return service == null || service.stopping || !"running".equals(state) ? "" : service.proxySecret;
+    }
+    private volatile boolean policyInvalidated;
+    private volatile int activeSplitMode;
+    private final BroadcastReceiver packageChanges = new BroadcastReceiver() {
+        @Override public void onReceive(Context context, Intent intent) {
+            if (activeSplitMode != 0 && !stopping) {
+                // A package can be reinstalled with another UID. Invalidate the
+                // decision snapshot before stopping the VPN.
+                policyInvalidated = true;
+                finish("error: Список приложений изменился · подключитесь заново");
+            }
+        }
+    };
 
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -45,6 +73,13 @@ public class McatVpnService extends VpnService {
     @Override public void onCreate() {
         super.onCreate();
         instance = this;
+        IntentFilter filter = new IntentFilter();
+        filter.addAction(Intent.ACTION_PACKAGE_ADDED);
+        filter.addAction(Intent.ACTION_PACKAGE_REMOVED);
+        filter.addAction(Intent.ACTION_PACKAGE_REPLACED);
+        filter.addDataScheme("package");
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(packageChanges, filter, Context.RECEIVER_NOT_EXPORTED);
+        else registerReceiver(packageChanges, filter);
     }
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
@@ -117,10 +152,45 @@ public class McatVpnService extends VpnService {
         MissingApp(String name) { super(name); }
     }
 
+    private McatUidPolicy resolvePolicy(int mode, String list) throws Exception {
+        Set<Integer> selected = new HashSet<>();
+        if (mode != 0) {
+            JSONArray apps = new JSONArray(list);
+            for (int i=0; i<apps.length(); i++) {
+                try { selected.add(getPackageManager().getApplicationInfo(apps.getString(i), 0).uid); }
+                catch (PackageManager.NameNotFoundException e) { throw new MissingApp(apps.getString(i)); }
+            }
+        }
+        return new McatUidPolicy(mode, Process.myUid(), selected);
+    }
+
+    private long connectionPolicy(McatUidPolicy policy, String network, String srcIP,
+                                  long srcPort, String destIP, long destPort) {
+        if (stopping || policyInvalidated || Build.VERSION.SDK_INT < 29 ||
+            srcPort <= 0 || srcPort > 65535 || destPort <= 0 || destPort > 65535) return McatUidPolicy.DENY;
+        int protocol = "tcp".equals(network) ? OsConstants.IPPROTO_TCP :
+            "udp".equals(network) ? OsConstants.IPPROTO_UDP : -1;
+        if (protocol < 0) return McatUidPolicy.DENY;
+        try {
+            ConnectivityManager cm = getSystemService(ConnectivityManager.class);
+            if (cm == null) return McatUidPolicy.DENY;
+            int uid = cm.getConnectionOwnerUid(protocol,
+                new InetSocketAddress(InetAddresses.parseNumericAddress(srcIP), (int)srcPort),
+                new InetSocketAddress(InetAddresses.parseNumericAddress(destIP), (int)destPort));
+            return policyInvalidated || stopping ? McatUidPolicy.DENY : policy.classify(uid);
+        } catch (RuntimeException error) { return McatUidPolicy.DENY; }
+    }
+
     private void startCore(Intent intent) {
         try {
             if (stopping) return;
-            String config = intent.getStringExtra("config");
+            if (Build.VERSION.SDK_INT < 29) throw new IllegalStateException("Strict isolation requires Android 10");
+            if (policyInvalidated) throw new IllegalStateException("Application policy invalidated");
+            proxySecret = "";
+            activeSplitMode = intent.getIntExtra("splitMode", 0);
+            final McatUidPolicy policy = resolvePolicy(activeSplitMode, intent.getStringExtra("apps"));
+            final String secret = McatCoreConfig.newSecret();
+            String config = McatCoreConfig.harden(intent.getStringExtra("config"), secret).toString();
             JSONArray inbounds = new JSONObject(config).getJSONArray("inbounds");
             int mtu = 1400;
             for (int index = 0; index < inbounds.length(); index++) {
@@ -133,10 +203,14 @@ public class McatVpnService extends VpnService {
                 .addAddress("172.29.100.1", 30).addAddress("fd43:4d43:4154::1", 64)
                 .addRoute("0.0.0.0", 0).addRoute("::", 0)
                 .addDnsServer("1.1.1.1").addDnsServer("9.9.9.9");
-            configureApplications(builder, intent.getIntExtra("splitMode", 0), intent.getStringExtra("apps"));
+            configureApplications(builder, activeSplitMode, intent.getStringExtra("apps"));
             if (stopping) return;
-            tun = builder.establish();
-            if (tun == null) throw new IllegalStateException("TUN permission revoked");
+            // Keep the old interface open during retry until replacement is established.
+            ParcelFileDescriptor replacement = builder.establish();
+            if (replacement == null) throw new IllegalStateException("TUN permission revoked");
+            ParcelFileDescriptor previous = tun;
+            tun = replacement;
+            if (previous != null) previous.close();
             if (stopping) return;
 
             Libv2ray.initCoreEnv(getFilesDir().getAbsolutePath(), "");
@@ -145,7 +219,12 @@ public class McatVpnService extends VpnService {
                 public long shutdown() { return 0; }
                 public long onEmitStatus(long code, String message) { return 0; }
             });
+            core.registerProcessFinder((network, srcIP, srcPort, destIP, destPort) ->
+                connectionPolicy(policy, network, srcIP, srcPort, destIP, destPort));
+            if (stopping || policyInvalidated) throw new IllegalStateException("Policy invalidated");
             core.startLoop(config, tun.getFd());
+            if (stopping || policyInvalidated) throw new IllegalStateException("Policy invalidated");
+            proxySecret = secret;
             main.post(() -> {
                 if (!stopping) {
                     state = "running";
@@ -172,47 +251,10 @@ public class McatVpnService extends VpnService {
         if (!stopping && reconnectEnabled) main.postDelayed(watchdog, delay);
     }
 
-    private static boolean probeHttps(String url, boolean ipCheck) {
-        java.net.HttpURLConnection connection = null;
-        try {
-            java.net.Proxy proxy = new java.net.Proxy(java.net.Proxy.Type.HTTP,
-                new java.net.InetSocketAddress("127.0.0.1", 10809));
-            connection = (java.net.HttpURLConnection) new java.net.URL(url).openConnection(proxy);
-            connection.setConnectTimeout(6000);
-            connection.setReadTimeout(6000);
-            connection.setInstanceFollowRedirects(false);
-            connection.setUseCaches(false);
-            int code = connection.getResponseCode();
-            if (!ipCheck) return code == 204;
-            if (code != 200) return false;
-            try (java.io.InputStream stream = connection.getInputStream()) {
-                // api.ipify.org should return a short, literal IPv4 address.
-                byte[] data = new byte[65];
-                int size = 0;
-                while (size < data.length) {
-                    int n = stream.read(data, size, data.length - size);
-                    if (n < 0) break;
-                    if (n == 0) return false;
-                    size += n;
-                }
-                if (size == data.length) return false;
-                String value = new String(data, 0, size, java.nio.charset.StandardCharsets.US_ASCII).trim();
-                String[] parts = value.split("\\.", -1);
-                if (parts.length != 4) return false;
-                for (String part : parts) {
-                    if (!part.matches("[0-9]{1,3}") || Integer.parseInt(part) > 255) return false;
-                }
-                return true;
-            }
-        } catch (Exception error) { return false; }
-        finally { if (connection != null) connection.disconnect(); }
-    }
-
     private void checkHealth() {
         if (stopping || !reconnectEnabled || !"running".equals(state)) return;
         worker.execute(() -> {
-            final boolean ok = probeHttps("https://www.gstatic.com/generate_204", false)
-                || (!stopping && probeHttps("https://api.ipify.org", true));
+            final boolean ok = McatProxyProbe.check(proxySecret, false) || (!stopping && McatProxyProbe.check(proxySecret, true));
             main.post(() -> {
                 if (stopping || !"running".equals(state)) return;
                 if (ok) {
@@ -241,38 +283,46 @@ public class McatVpnService extends VpnService {
         state = "reconnecting";
         long delay = Math.min(60, 2L << reconnectAttempts++) * 1000;
         worker.execute(() -> {
-            cleanup();
-            main.post(() -> { if (!stopping) main.postDelayed(retry, delay); });
+            boolean stopped = cleanup(false);
+            main.post(() -> {
+                if (!stopping && stopped) main.postDelayed(retry, delay);
+                else if (!stopping) finish("error: Не удалось безопасно остановить Xray");
+            });
         });
     }
 
-    private void cleanup() {
+    private boolean cleanup(boolean closeTun) {
+        proxySecret = "";
+        boolean stopped = true;
         try {
-            if (core != null) core.stopLoop();
+            if (core != null) {
+                core.stopLoop();
+                core.registerProcessFinder(null);
+            }
         } catch (Exception | LinkageError error) {
+            stopped = false;
             Log.w("MCAT", "Xray shutdown failed");
         } finally {
-            core = null;
-            if (tun != null) {
-                try {
-                    tun.close();
-                } catch (IOException error) {
-                    Log.w("MCAT", "TUN close failed");
-                }
+            if (stopped) core = null;
+            if ((closeTun || !stopped) && tun != null) {
+                try { tun.close(); }
+                catch (IOException error) { Log.w("MCAT", "TUN close failed"); }
                 tun = null;
             }
         }
+        return stopped;
     }
 
     private void finish(String result) {
         if (stopping) return;
         stopping = true;
+        proxySecret = "";
         main.removeCallbacks(watchdog);
         main.removeCallbacks(retry);
         terminalState = result;
         state = "stopping";
         worker.execute(() -> {
-            cleanup();
+            cleanup(true);
             main.post(() -> {
                 stopForeground(STOP_FOREGROUND_REMOVE);
                 stopSelf();
@@ -289,12 +339,14 @@ public class McatVpnService extends VpnService {
     }
 
     @Override public void onDestroy() {
+        unregisterReceiver(packageChanges);
         stopping = true;
+        proxySecret = "";
         main.removeCallbacks(watchdog);
         main.removeCallbacks(retry);
         state = "stopping";
         worker.execute(() -> {
-            cleanup();
+            cleanup(true);
             main.post(() -> {
                 if (instance == this) {
                     instance = null;

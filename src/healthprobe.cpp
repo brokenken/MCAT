@@ -10,6 +10,9 @@
 
 void Engine::probe()
 {
+#ifdef Q_OS_ANDROID
+    if (!syncAndroidProxy()) return;
+#endif
     if (probeBusy || (st != Online && st != Degraded))
         return;
     probeBusy = true;

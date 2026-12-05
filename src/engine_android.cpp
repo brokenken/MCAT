@@ -30,6 +30,19 @@ Engine::Engine(QObject* p) : QObject(p)
     else if (state == "stopping")
         set(Stopping, "Отключение…");
 }
+bool Engine::syncAndroidProxy()
+{
+    const auto secret = QJniObject::callStaticObjectMethod("org/mcat/vpn/McatVpnService", "sessionProxySecret", "()Ljava/lang/String;").toString();
+    if (secret.size() != 64) return false;
+    if (secret != androidProxySecret)
+    {
+        ++generation;
+        resetRequests();
+        androidProxySecret = secret;
+        proxied.setProxy(QNetworkProxy(QNetworkProxy::HttpProxy, "127.0.0.1", 10809, "mcat", secret));
+    }
+    return true;
+}
 Engine::~Engine() = default; // VPN service owns its lifecycle; closing the UI does not stop it.
 void Engine::set(State s, const QString& t)
 {
@@ -97,6 +110,8 @@ void Engine::finish()
 {
     ++generation;
     resetRequests();
+    androidProxySecret.clear();
+    proxied.setProxy(QNetworkProxy(QNetworkProxy::HttpProxy, "127.0.0.1", 10809));
     emit ip("—");
     set(Idle, "Отключено");
 }
@@ -143,6 +158,7 @@ void Engine::tick()
         emit ip("—");
         set(Starting, "Android VPN · переподключение…");
     }
+    if (js == "running" && !syncAndroidProxy()) return;
     if (js == "running" && (st == Starting || st == Idle))
     {
         set(Degraded, "Проверка маршрута…");
@@ -157,31 +173,12 @@ void Engine::tick()
         return;
     if (ticks % 10 == 0)
         probe();
-    if (ticks % 2 || metricsBusy)
-        return;
-    metricsBusy = true;
-    int g = generation;
-    QNetworkRequest req(QUrl("http://127.0.0.1:11090/debug/vars"));
-    req.setTransferTimeout(2500);
-    auto r = local.get(req);
-    connect(r, &QNetworkReply::finished, this,
-            [this, r, g]
-            {
-                if (g == generation)
-                {
-                    metricsBusy = false;
-                    if (r->error() == QNetworkReply::NoError)
-                    {
-                        auto d = QJsonDocument::fromJson(r->readAll());
-                        if (d.isObject())
-                            emit metrics(d.object());
-                    }
-                }
-                r->deleteLater();
-            });
+    // No unauthenticated metrics HTTP listener on Android. Per-route counters
+    // are intentionally unavailable until a private native stats API is wired.
 }
 void Engine::diagnostics()
 {
+    if (!syncAndroidProxy()) return;
     if (diagnosticBusy || (st != Online && st != Degraded))
         return;
     diagnosticBusy = true;

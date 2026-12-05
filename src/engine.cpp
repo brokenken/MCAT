@@ -87,7 +87,7 @@ Engine::Engine(QObject* p) : QObject(p)
                     fail(proc.errorString());
             });
     connect(&timer, &QTimer::timeout, this, &Engine::tick);
-    timer.start(1000);
+    if (!QCoreApplication::arguments().contains("--qml-smoke-test")) timer.start(1000);
 }
 Engine::~Engine()
 {
