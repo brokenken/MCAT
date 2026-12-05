@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(MCAT VERSION 4.5.1 LANGUAGES CXX)
+project(MCAT VERSION 4.5.2 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
@@ -72,7 +72,8 @@ elseif(WIN32)
   target_sources(MCAT PRIVATE src/engine.cpp src/proxy.cpp)
   target_link_libraries(MCAT PRIVATE Qt6::Widgets wininet shell32 bcrypt crypt32)
   enable_language(RC)
-  configure_file(ui/assets/mcat.rc.in "${CMAKE_CURRENT_BINARY_DIR}/mcat.rc" @ONLY)
+  configure_file("${CMAKE_CURRENT_SOURCE_DIR}/ui/assets/mcat.rc.in"
+    "${CMAKE_CURRENT_BINARY_DIR}/mcat.rc" @ONLY)
   set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/mcat.rc" PROPERTIES OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/ui/assets/mcat.ico")
   target_sources(MCAT PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/mcat.rc")
   set_target_properties(MCAT PROPERTIES WIN32_EXECUTABLE TRUE)

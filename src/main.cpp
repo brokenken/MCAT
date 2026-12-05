@@ -6,6 +6,7 @@
 #include <QLockFile>
 #ifdef Q_OS_WIN
 #include <QApplication>
+#include <QIcon>
 #else
 #include <QGuiApplication>
 #endif
@@ -14,6 +15,7 @@ int main(int argc, char** argv)
 {
 #ifdef Q_OS_WIN
     QApplication app(argc, argv);
+    app.setWindowIcon(QIcon(QStringLiteral(":/mcat/app.png")));
 #else
     QGuiApplication app(argc, argv);
 #endif
@@ -22,6 +24,7 @@ int main(int argc, char** argv)
     app.setApplicationName("MCAT");
     QQuickStyle::setStyle("Material");
     QLockFile lock(dataPath() + "/mcat-v4.lock");
+    // During UAC handoff the previous instance still owns the lock until it exits.
     const int lockWaitMs = app.arguments().contains("--elevated-restart") ? 10000 : 0;
     if (!lock.tryLock(lockWaitMs))
         return 2;

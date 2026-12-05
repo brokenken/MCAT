@@ -123,6 +123,17 @@ void Engine::tick()
             finish();
         return;
     }
+    if (js == "stopping")
+    {
+        if (st != Stopping)
+        {
+            ++generation;
+            resetRequests();
+            emit ip("—");
+            set(Stopping, "Отключение…");
+        }
+        return;
+    }
     if ((js == "starting" || js == "reconnecting") && st != Starting && st != Stopping)
     {
         ++generation;

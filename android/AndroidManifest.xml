@@ -14,7 +14,7 @@
             <category android:name="android.intent.category.LAUNCHER"/>
         </intent>
     </queries>
-    <application android:name="org.qtproject.qt.android.bindings.QtApplication" android:label="MCAT" android:hardwareAccelerated="true" android:allowBackup="false">
+    <application android:name="org.qtproject.qt.android.bindings.QtApplication" android:label="MCAT" android:icon="@mipmap/ic_mcat" android:roundIcon="@mipmap/ic_mcat" android:hardwareAccelerated="true" android:allowBackup="false">
         <activity android:name="org.mcat.vpn.McatActivity" android:configChanges="orientation|uiMode|screenLayout|screenSize|smallestScreenSize|layoutDirection|locale|fontScale|keyboard|keyboardHidden|navigation|mcc|mnc|density" android:launchMode="singleTop" android:exported="true">
             <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
             <meta-data android:name="android.app.lib_name" android:value="-- %%INSERT_APP_LIB_NAME%% --"/>
@@ -26,8 +26,9 @@
             <meta-data android:name="android.net.VpnService.SUPPORTS_ALWAYS_ON" android:value="false"/>
         </service>
         <service android:name="org.mcat.vpn.McatTileService" android:label="MCAT VPN"
-            android:icon="@android:drawable/ic_lock_lock" android:permission="android.permission.BIND_QUICK_SETTINGS_TILE" android:exported="true">
+            android:icon="@drawable/ic_mcat_mono" android:permission="android.permission.BIND_QUICK_SETTINGS_TILE" android:exported="true">
             <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE"/></intent-filter>
+            <meta-data android:name="android.service.quicksettings.TOGGLEABLE_TILE" android:value="true"/>
         </service>
         <provider android:name="org.mcat.vpn.UpdateProvider" android:authorities="${applicationId}.updates" android:exported="false" android:grantUriPermissions="true">
             <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/update_paths"/>

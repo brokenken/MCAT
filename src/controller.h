@@ -117,6 +117,10 @@ private:
     void applySubscription(const QStringList& profiles, const QString& url);
     void loadSubscription();
     void checkTileRequest();
+#ifdef Q_OS_ANDROID
+    void syncTileConfig();
+    QByteArray tileConfigFingerprint;
+#endif
     QNetworkAccessManager subscriptionNetwork;
     QNetworkReply* subscriptionReply = nullptr;
     QString subscriptionUrl, subscriptionMessage;

@@ -2,6 +2,8 @@ package org.mcat.vpn;
 
 import android.app.PendingIntent;
 import android.content.Intent;
+import android.graphics.drawable.Icon;
+import android.widget.Toast;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
@@ -25,7 +27,8 @@ public final class McatTileService extends TileService {
         boolean running = "running".equals(state), starting = "starting".equals(state) || "reconnecting".equals(state);
         tile.setState(running || starting ? Tile.STATE_ACTIVE : "stopping".equals(state) ? Tile.STATE_UNAVAILABLE : Tile.STATE_INACTIVE);
         tile.setLabel("MCAT VPN");
-        if (Build.VERSION.SDK_INT >= 29) tile.setSubtitle(running ? "Подключено" : starting ? "Подключение…" : "Отключено");
+        tile.setIcon(Icon.createWithResource(this, R.drawable.ic_mcat_mono));
+        if (Build.VERSION.SDK_INT >= 29) tile.setSubtitle(running ? "VPN запущен" : starting ? "Подключение…" : state.startsWith("error:") ? "Ошибка запуска" : "Отключено");
         tile.updateTile();
     }
     @Override public void onClick() {
@@ -39,9 +42,16 @@ public final class McatTileService extends TileService {
             McatActivity.requestStop();
             return;
         }
-        // Reuse the normal profile selection and VpnService permission flow.
+        McatActivity.TileStart result = McatActivity.startFromTile(this);
+        update();
+        if (result == McatActivity.TileStart.STARTED || result == McatActivity.TileStart.BUSY) return;
+        if (result == McatActivity.TileStart.ERROR) {
+            Toast.makeText(this, "Не удалось запустить VPN из шторки", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        // Open the UI only for first setup or renewed Android VPN consent.
         // No VLESS link or token is placed in an exported Activity Intent.
-        McatActivity.requestTileStart();
+        if (result == McatActivity.TileStart.NEED_PERMISSION) McatActivity.requestTileStart();
         Intent open = new Intent(this, McatActivity.class)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         if (Build.VERSION.SDK_INT >= 34) {

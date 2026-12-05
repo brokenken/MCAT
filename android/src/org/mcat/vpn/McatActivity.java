@@ -2,6 +2,7 @@ package org.mcat.vpn;
 
 import android.app.Activity;
 import android.content.Intent;
+import android.content.Context;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.net.VpnService;
@@ -30,6 +31,35 @@ public class McatActivity extends QtActivity {
     }
 
 
+    // Called by the C++ controller after reading or saving the current settings.
+    public static boolean saveTileConfig(String config, int splitMode, String apps, boolean reconnect) {
+        McatActivity activity = instance;
+        return activity != null && TileConfig.save(activity.getApplicationContext(), config, splitMode, apps, reconnect);
+    }
+
+    enum TileStart { STARTED, NEED_SETUP, NEED_PERMISSION, BUSY, ERROR }
+
+    // No Qt Activity is required for a user-initiated foreground service start.
+    static TileStart startFromTile(Context context) {
+        synchronized (probeLock) {
+            String state = McatVpnService.state;
+            if (routeProbeActive || McatVpnService.instance != null ||
+                    (!"idle".equals(state) && !state.startsWith("error:"))) return TileStart.BUSY;
+            Intent start = TileConfig.load(context);
+            if (start == null) return TileStart.NEED_SETUP;
+            try {
+                if (VpnService.prepare(context) != null) return TileStart.NEED_PERMISSION;
+                McatVpnService.state = "starting";
+                tileStartUntil = 0;
+                context.startForegroundService(start);
+                return TileStart.STARTED;
+            } catch (RuntimeException error) {
+                McatVpnService.state = "error: Не удалось запустить VPN из шторки";
+                return TileStart.ERROR;
+            }
+        }
+    }
+
     @Override public void onCreate(Bundle bundle) {
         super.onCreate(bundle);
         instance = this;
@@ -51,10 +81,12 @@ public class McatActivity extends QtActivity {
         }
 
         synchronized (probeLock) {
+            String state = McatVpnService.state;
             if (routeProbeActive) {
                 McatVpnService.state = "error: Дождитесь окончания HTTPS-проверки";
                 return;
             }
+            if (McatVpnService.instance != null || (!"idle".equals(state) && !state.startsWith("error:"))) return;
             McatVpnService.state = "starting";
         }
         activity.runOnUiThread(() -> activity.prepareVpn(config, splitMode, apps, reconnect));
@@ -111,6 +143,7 @@ public class McatActivity extends QtActivity {
         if (activity == null) {
             McatVpnService service = McatVpnService.instance;
             if (service != null) service.requestStop();
+            else if ("starting".equals(McatVpnService.state)) McatVpnService.state = "stopping";
             return;
         }
         activity.runOnUiThread(() -> {
@@ -176,6 +209,11 @@ public class McatActivity extends QtActivity {
         } finally {
             synchronized (probeLock) { routeProbeActive = false; }
         }
+    }
+
+    public static long sessionSeconds() {
+        long start = McatVpnService.sessionStartedAt;
+        return start == 0 ? 0 : Math.max(0, (android.os.SystemClock.elapsedRealtime() - start) / 1000);
     }
 
     public static String vpnState() {

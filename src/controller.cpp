@@ -15,6 +15,7 @@
 #include <QJsonDocument>
 #ifdef Q_OS_ANDROID
 #include <QJniObject>
+#include <QCryptographicHash>
 #endif
 #include <QVariantMap>
 #include <stdexcept>
@@ -152,6 +153,15 @@ Controller::Controller(QObject* p) : QObject(p)
                 checkTileRequest();
             });
     uiTimer.start(1000);
+#ifdef Q_OS_ANDROID
+    if (engine.state() == Engine::Starting)
+        message = "Запуск Android VPN…";
+    else if (engine.state() == Engine::Degraded)
+        message = "VPN запущен · проверка маршрута";
+    else if (engine.state() == Engine::Stopping)
+        message = "Отключение…";
+    syncTileConfig();
+#endif
     QTimer::singleShot(0, this,
                        [this]
                        {
@@ -210,13 +220,23 @@ bool Controller::save()
     try
     {
         writeJson(file, settings);
-        return true;
     }
     catch (...)
     {
+#ifdef Q_OS_ANDROID
+        tileConfigFingerprint.clear();
+        const auto empty = QJniObject::fromString(QString());
+        QJniObject::callStaticMethod<jboolean>("org/mcat/vpn/McatActivity", "saveTileConfig",
+                                               "(Ljava/lang/String;ILjava/lang/String;Z)Z", empty.object<jstring>(),
+                                               jint(0), empty.object<jstring>(), jboolean(false));
+#endif
         append("Ошибка сохранения настроек");
         return false;
     }
+#ifdef Q_OS_ANDROID
+    syncTileConfig();
+#endif
+    return true;
 }
 void Controller::append(QString s)
 {
@@ -261,7 +281,11 @@ QVariantList Controller::profiles() const
 }
 QString Controller::duration() const
 {
+#ifdef Q_OS_ANDROID
+    auto s = QJniObject::callStaticMethod<jlong>("org/mcat/vpn/McatActivity", "sessionSeconds", "()J");
+#else
     auto s = uptime.isValid() ? uptime.elapsed() / 1000 : 0;
+#endif
     return QString("%1:%2:%3")
         .arg(s / 3600, 2, 10, QChar('0'))
         .arg(s / 60 % 60, 2, 10, QChar('0'))
@@ -393,6 +417,58 @@ void Controller::clearLog()
     logs.clear();
     emit changed();
 }
+#ifdef Q_OS_ANDROID
+void Controller::syncTileConfig()
+{
+    // Fingerprint only inputs that affect the VPN, not monthly traffic counters.
+    auto options = opt;
+    options.android = true;
+    options.mode = "tun";
+    const auto level = qEnvironmentVariable("MCAT_LOG_LEVEL").trimmed().toLower();
+    if (QStringList{"debug", "info", "warning", "error", "none"}.contains(level))
+        options.logLevel = level;
+    const QJsonObject inputs{{"links", QJsonArray::fromStringList(links)},
+                             {"manual", options.manual},
+                             {"mtu", options.mtu},
+                             {"strict", options.strict},
+                             {"quic", options.blockQuic},
+                             {"ipv4", options.ipv4Dns},
+                             {"ru", options.autoRuSplit},
+                             {"reconnect", options.autoReconnect},
+                             {"split", static_cast<int>(options.splitMode)},
+                             {"apps", QJsonArray::fromStringList(options.splitApps)},
+                             {"log", options.logLevel}};
+    const auto fingerprint =
+        QCryptographicHash::hash(QJsonDocument(inputs).toJson(QJsonDocument::Compact), QCryptographicHash::Sha256);
+    if (fingerprint == tileConfigFingerprint)
+        return;
+    QString config, apps = "[]";
+    bool valid = true;
+    try
+    {
+        if (!links.isEmpty())
+        {
+            config = QString::fromUtf8(QJsonDocument(makeConfig(links, options)).toJson(QJsonDocument::Compact));
+            apps = QString::fromUtf8(
+                QJsonDocument(QJsonArray::fromStringList(splitApplications(options))).toJson(QJsonDocument::Compact));
+        }
+    }
+    catch (...)
+    {
+        config.clear();
+        valid = false;
+    }
+    const auto javaConfig = QJniObject::fromString(config), javaApps = QJniObject::fromString(apps);
+    const bool saved = QJniObject::callStaticMethod<jboolean>(
+        "org/mcat/vpn/McatActivity", "saveTileConfig", "(Ljava/lang/String;ILjava/lang/String;Z)Z",
+        javaConfig.object<jstring>(), jint(options.splitMode), javaApps.object<jstring>(),
+        jboolean(options.autoReconnect));
+    if (saved)
+        tileConfigFingerprint = fingerprint;
+    if (!saved || !valid)
+        append("Запуск из шторки недоступен · проверьте настройки VPN");
+}
+#endif
 void Controller::checkTileRequest()
 {
 #ifdef Q_OS_ANDROID

@@ -23,6 +23,7 @@ import org.json.JSONObject;
 public class McatVpnService extends VpnService {
     static volatile String state = "idle";
     static volatile McatVpnService instance;
+    static volatile long sessionStartedAt;
 
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -61,6 +62,7 @@ public class McatVpnService extends VpnService {
         if ("stopping".equals(state) || !"start".equals(intent.getAction())) {
             requestStop();
         } else {
+            sessionStartedAt = android.os.SystemClock.elapsedRealtime();
             lastStart = new Intent(intent);
             reconnectEnabled = intent.getBooleanExtra("reconnect", true);
             worker.execute(() -> startCore(lastStart));
@@ -79,7 +81,7 @@ public class McatVpnService extends VpnService {
             new Intent(this, McatVpnService.class).setAction("stop"), pendingFlags);
         return new Notification.Builder(this, "mcat_vpn")
             .setContentTitle("MCAT VPN")
-            .setSmallIcon(android.R.drawable.ic_lock_lock)
+            .setSmallIcon(R.drawable.ic_mcat_mono)
             .setContentIntent(open)
             .setOngoing(true)
             .addAction(new Notification.Action.Builder(null, "Отключить", stop).build())
@@ -263,6 +265,7 @@ public class McatVpnService extends VpnService {
             main.post(() -> {
                 if (instance == this) {
                     instance = null;
+                    sessionStartedAt = 0;
                     state = terminalState;
                 }
             });
