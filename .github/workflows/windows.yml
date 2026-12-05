@@ -89,8 +89,10 @@ jobs:
         if: inputs.tests_only
         shell: pwsh
         run: |
-          $offscreen = 'build/windows-vcpkg/runtime/Release/plugins/platforms/qoffscreen.dll'
-          if (!(Test-Path $offscreen)) { throw "Offscreen Qt platform plugin missing: $offscreen" }
+          $platformDir = 'build/windows-vcpkg/runtime/Release/plugins/platforms'
+          Get-ChildItem -LiteralPath $platformDir -Filter '*.dll' | Select-Object Name, Length | Format-Table -AutoSize
+          $windowsPlugin = Join-Path $platformDir 'qwindows.dll'
+          if (!(Test-Path -LiteralPath $windowsPlugin -PathType Leaf)) { throw "Windows Qt platform plugin missing: $windowsPlugin" }
           $raw = ctest --preset windows-vcpkg --show-only=json-v1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $plan = ($raw -join "`n") | ConvertFrom-Json

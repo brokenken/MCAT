@@ -51,7 +51,16 @@ int main(int argc, char** argv)
 #ifdef Q_OS_WIN
         SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
 #endif
-        qputenv("QT_QPA_PLATFORM", "offscreen");
+        // The vcpkg Windows Qt build guarantees qwindows.dll, not qoffscreen.dll.
+        // QPA and the Qt Quick renderer are independent: use the native platform
+        // with software rendering, and honor an explicit test-runner override.
+        if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM")) {
+#ifdef Q_OS_WIN
+            qputenv("QT_QPA_PLATFORM", "windows");
+#else
+            qputenv("QT_QPA_PLATFORM", "offscreen");
+#endif
+        }
         qputenv("QT_QUICK_BACKEND", "software");
         qputenv("QSG_RENDER_LOOP", "basic");
         qputenv("QT_FORCE_STDERR_LOGGING", "1");
@@ -74,7 +83,11 @@ int main(int argc, char** argv)
     QGuiApplication app(argc, argv);
 #endif
     const bool smoke = earlySmoke;
-    if (smoke) { smokeLog("QApplication ready"); QQuickWindow::setSceneGraphBackend(QStringLiteral("software")); }
+    if (smoke) {
+        smokeLog("QApplication ready");
+        qInfo().noquote() << "MCAT QML smoke platform:" << QGuiApplication::platformName();
+        QQuickWindow::setSceneGraphBackend(QStringLiteral("software"));
+    }
     std::unique_ptr<QTemporaryDir> testDir;
     if (smoke)
     {
