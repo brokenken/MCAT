@@ -42,3 +42,4 @@ QJsonObject readJson(const QString& path);
 void writeJson(const QString& path, const QJsonObject& data);
 QString dataPath();
 QString hashLink(const QString& link);
+QString redactDiagnosticText(QString text);

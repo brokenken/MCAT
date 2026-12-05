@@ -119,8 +119,7 @@ void Engine::start(const QString& x, const QStringList& ls, const Options& o)
         return;
     try
     {
-        if (QFile::exists(backup) || QFile::exists(dataPath() + "/proxy-backup.json"))
-            throw std::runtime_error("Restore system proxy first (v2 backup: use v2.4)");
+        requireCleanSystemProxy();
         QFileInfo f(x);
         if (!f.isFile() || f.fileName().compare("xray.exe", Qt::CaseInsensitive) != 0)
         {
@@ -192,6 +191,7 @@ void Engine::start(const QString& x, const QStringList& ls, const Options& o)
         ++generation;
         resetRequests();
         tail.clear();
+        pendingLog.clear();
         emit ip("—");
         if (o.manual >= 0)
         {
@@ -286,14 +286,26 @@ void Engine::startCore()
 }
 void Engine::drain()
 {
-    auto b = proc.readAllStandardOutput();
+    pendingLog += proc.readAllStandardOutput();
+    const auto end = proc.state() == QProcess::NotRunning ? pendingLog.size() : pendingLog.lastIndexOf('\n') + 1;
+    QByteArray raw = pendingLog.left(end);
+    pendingLog.remove(0, end);
+    if (pendingLog.size() > 65536)
+    {
+        pendingLog.clear();
+        emit log("Слишком длинная строка Xray пропущена");
+    }
+    if (raw.isEmpty())
+        return;
+    const auto safe = redactDiagnosticText(QString::fromUtf8(raw));
+    const auto b = safe.toUtf8();
     tail += b;
     if (tail.size() > 16000)
         tail = tail.right(16000);
     QFile f(logFile);
     if (f.open(QIODevice::Append))
         f.write(b);
-    emit log(QString::fromUtf8(b));
+    emit log(safe);
 }
 void Engine::restore()
 {
@@ -324,6 +336,7 @@ void Engine::resetRequests()
     }
     probeBusy = metricsBusy = diagnosticBusy = exitIpPending = false;
     lastProbeMs = -1;
+    healthSummary = "HTTPS: проверка ещё не выполнялась";
 }
 void Engine::finish()
 {
@@ -419,81 +432,6 @@ void Engine::tick()
                     }
                 }
                 r->deleteLater();
-            });
-}
-void Engine::probe()
-{
-    if (probeBusy || (st != Online && st != Degraded))
-        return;
-    probeBusy = true;
-    const int session = generation;
-    QNetworkRequest request(QUrl("https://www.gstatic.com/generate_204"));
-    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
-    request.setAttribute(QNetworkRequest::CacheLoadControlAttribute, QNetworkRequest::AlwaysNetwork);
-    request.setTransferTimeout(6000);
-    healthClock.start();
-    auto* reply = proxied.get(request);
-    connect(
-        reply, &QNetworkReply::finished, this,
-        [this, reply, session]
-        {
-            reply->deleteLater();
-            if (session != generation)
-                return;
-            probeBusy = false;
-            if (reply->error() != QNetworkReply::NoError ||
-                reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() != 204)
-            {
-                set(Degraded, "HTTPS-проверка не прошла · повторная проверка");
-                emit healthFailed();
-                emit log(QString("HTTPS-проверка: HTTP %1, %2")
-                             .arg(reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt())
-                             .arg(reply->errorString()));
-                return;
-            }
-            try
-            {
-                if (opt.mode == "system" && !proxyOwned)
-                {
-                    enableProxy(backup);
-                    proxyOwned = true;
-                }
-                if (st != Online)
-                {
-                    emit log(
-                        QString("HTTPS через прокси подтверждён через %1 мс от запуска").arg(startupClock.elapsed()));
-                }
-                lastProbeMs = int(qMin<qint64>(healthClock.elapsed(), 60000));
-                set(Online, "Подключено");
-                refreshExitIp();
-            }
-            catch (const std::exception& error)
-            {
-                fail(QString::fromUtf8(error.what()));
-            }
-        });
-}
-
-void Engine::refreshExitIp()
-{
-    if (exitIpPending)
-        return;
-    exitIpPending = true;
-    const int session = generation;
-    QNetworkRequest request(QUrl("https://api.ipify.org"));
-    request.setTransferTimeout(10000);
-    auto* reply = proxied.get(request);
-    connect(reply, &QNetworkReply::finished, this,
-            [this, reply, session]
-            {
-                reply->deleteLater();
-                if (session != generation)
-                    return;
-                exitIpPending = false;
-                QHostAddress address;
-                const QString value = QString::fromUtf8(reply->readAll()).trimmed();
-                emit ip(reply->error() == QNetworkReply::NoError && address.setAddress(value) ? value
-                                                                                              : QStringLiteral("—"));
             });
 }
 void Engine::diagnostics()

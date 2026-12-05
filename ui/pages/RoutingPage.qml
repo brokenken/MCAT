@@ -20,6 +20,19 @@ ScrollView {
                 ActionButton { ui:page.ui; text:mcat.checkingRoutes?"Отменить HTTPS-проверку":"HTTPS-проверка до подключения"; Layout.fillWidth:true; enabled:!mcat.busy && mcat.profiles.length>0; onClicked:{ if(mcat.checkingRoutes) mcat.cancelRouteChecks(); else mcat.checkRoutes(mcat.selected-1) } }
             }
         }
+        Card {
+            ui:page.ui; Layout.leftMargin:16; Layout.rightMargin:16; implicitHeight: diagnosticCol.implicitHeight+24
+            ColumnLayout {
+                id:diagnosticCol; anchors.fill:parent; anchors.margins:12; spacing:8
+                Label {text:"Диагностика соединения"; font.bold:true}
+                Small {ui:page.ui; text:mcat.status; Layout.fillWidth:true}
+                Small {ui:page.ui; text:mcat.healthDetails; Layout.fillWidth:true}
+                Small {ui:page.ui; text:"Задержка HTTPS: "+(mcat.probeLatencyMs>=0?mcat.probeLatencyMs+" мс":"—"); Layout.fillWidth:true}
+                Small {ui:page.ui; text:"Выходной IP прокси: "+mcat.ip; Layout.fillWidth:true}
+                Small {ui:page.ui; text:"Проверка прокси не подтверждает отсутствие утечек DNS/IPv6. Kill Switch на уровне ОС пока не реализован."; Layout.fillWidth:true}
+                ActionButton {ui:page.ui; text:"Повторить HTTPS-проверку"; enabled:mcat.busy; Layout.fillWidth:true; onClicked:mcat.probe()}
+            }
+        }
         Small { ui: page.ui; text: "Выберите, какие подключения проходят через VPN. Изменения применяются после переподключения."; Layout.fillWidth:true; Layout.leftMargin:16; Layout.rightMargin:16 }
                 Card { ui: page.ui;
                     Layout.leftMargin: 16; Layout.rightMargin: 16

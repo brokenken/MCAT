@@ -7,7 +7,7 @@ ScrollView {
     id: page
     required property var ui
     readonly property var mcat: ui.backend
-    readonly property bool mobile: mcat.android
+    readonly property bool mobile: mcat.android || qmlSmokeMobile
     readonly property bool wide: !mobile && availableWidth >= 540
     readonly property bool shortWindow: height < 670
     readonly property int inset: mobile ? 16 : 20
@@ -47,12 +47,12 @@ ScrollView {
             ColumnLayout {
                 anchors.centerIn: parent
                 spacing: 1
-                Image {
+                Mascot {
+                    ui: page.ui
                     Layout.alignment: Qt.AlignHCenter
                     Layout.preferredHeight: page.mobile ? (page.shortWindow ? 128 : 158) : (page.shortWindow ? 138 : 178)
                     Layout.preferredWidth: Layout.preferredHeight * 1.10
-                    source: "qrc:/mcat/mascot.png"
-                    fillMode: Image.PreserveAspectFit; smooth: true; mipmap: true
+
                 }
                 Label { visible: page.mobile; text: "MCAT"; color: "#F5F3FF"; font.pixelSize: 26; font.bold: true; font.letterSpacing: 4; Layout.alignment: Qt.AlignHCenter }
                 Label { visible: page.mobile; text: "—  V P N  —"; color: "#B794F6"; font.pixelSize: 11; Layout.alignment: Qt.AlignHCenter }
@@ -73,6 +73,12 @@ ScrollView {
                 wrapMode: Text.Wrap; horizontalAlignment: Text.AlignHCenter
                 Layout.maximumWidth: Math.max(100, page.availableWidth - 60)
             }
+        }
+        Small {
+            ui:page.ui; visible:mcat.profileStorageLocked
+            text:"Хранилище профилей не открывается. Исходный файл сохранён. Не удаляйте его."
+            color:"#EF4444"; Layout.fillWidth:true; Layout.leftMargin:page.inset; Layout.rightMargin:page.inset
+            horizontalAlignment:Text.AlignHCenter
         }
         // Mobile places server selection above the power control, Windows below it.
         RouteCard { ui:page.ui; visible:page.mobile; Layout.leftMargin:page.inset; Layout.rightMargin:page.inset }

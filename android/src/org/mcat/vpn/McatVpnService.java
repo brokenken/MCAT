@@ -35,6 +35,7 @@ public class McatVpnService extends VpnService {
     private Intent lastStart;
     private boolean reconnectEnabled;
     private int failedChecks, reconnectAttempts;
+    private long healthySince = -1, lastHealthyAt = -1;
     private final Runnable watchdog = this::checkHealth;
     private final Runnable retry = () -> {
         if (!stopping && lastStart != null) worker.execute(() -> startCore(lastStart));
@@ -149,6 +150,7 @@ public class McatVpnService extends VpnService {
                 if (!stopping) {
                     state = "running";
                     failedChecks = 0;
+                    healthySince = lastHealthyAt = -1;
                     if (reconnectEnabled) scheduleHealth(10000);
                 }
             });
@@ -170,28 +172,59 @@ public class McatVpnService extends VpnService {
         if (!stopping && reconnectEnabled) main.postDelayed(watchdog, delay);
     }
 
+    private static boolean probeHttps(String url, boolean ipCheck) {
+        java.net.HttpURLConnection connection = null;
+        try {
+            java.net.Proxy proxy = new java.net.Proxy(java.net.Proxy.Type.HTTP,
+                new java.net.InetSocketAddress("127.0.0.1", 10809));
+            connection = (java.net.HttpURLConnection) new java.net.URL(url).openConnection(proxy);
+            connection.setConnectTimeout(6000);
+            connection.setReadTimeout(6000);
+            connection.setInstanceFollowRedirects(false);
+            connection.setUseCaches(false);
+            int code = connection.getResponseCode();
+            if (!ipCheck) return code == 204;
+            if (code != 200) return false;
+            try (java.io.InputStream stream = connection.getInputStream()) {
+                // api.ipify.org should return a short, literal IPv4 address.
+                byte[] data = new byte[65];
+                int size = 0;
+                while (size < data.length) {
+                    int n = stream.read(data, size, data.length - size);
+                    if (n < 0) break;
+                    if (n == 0) return false;
+                    size += n;
+                }
+                if (size == data.length) return false;
+                String value = new String(data, 0, size, java.nio.charset.StandardCharsets.US_ASCII).trim();
+                String[] parts = value.split("\\.", -1);
+                if (parts.length != 4) return false;
+                for (String part : parts) {
+                    if (!part.matches("[0-9]{1,3}") || Integer.parseInt(part) > 255) return false;
+                }
+                return true;
+            }
+        } catch (Exception error) { return false; }
+        finally { if (connection != null) connection.disconnect(); }
+    }
+
     private void checkHealth() {
         if (stopping || !reconnectEnabled || !"running".equals(state)) return;
         worker.execute(() -> {
-            boolean healthy = false;
-            java.net.HttpURLConnection connection = null;
-            try {
-                java.net.Proxy proxy = new java.net.Proxy(java.net.Proxy.Type.HTTP,
-                    new java.net.InetSocketAddress("127.0.0.1", 10809));
-                connection = (java.net.HttpURLConnection) new java.net.URL(
-                    "https://www.gstatic.com/generate_204").openConnection(proxy);
-                connection.setConnectTimeout(6000);
-                connection.setReadTimeout(6000);
-                connection.setInstanceFollowRedirects(false);
-                connection.setUseCaches(false);
-                healthy = connection.getResponseCode() == 204;
-            } catch (Exception error) { /* Connectivity failure, no credentials logged. */ }
-            finally { if (connection != null) connection.disconnect(); }
-            final boolean ok = healthy;
+            final boolean ok = probeHttps("https://www.gstatic.com/generate_204", false)
+                || (!stopping && probeHttps("https://api.ipify.org", true));
             main.post(() -> {
                 if (stopping || !"running".equals(state)) return;
-                if (ok) { failedChecks = 0; reconnectAttempts = 0; }
-                else if (++failedChecks >= 3) { scheduleRecovery(); return; }
+                if (ok) {
+                    failedChecks = 0;
+                    long now = android.os.SystemClock.elapsedRealtime();
+                    if (healthySince < 0 || lastHealthyAt < 0 || now - lastHealthyAt > 40000) healthySince = now;
+                    lastHealthyAt = now;
+                    if (now - healthySince >= 60000) reconnectAttempts = 0;
+                } else {
+                    healthySince = lastHealthyAt = -1;
+                    if (++failedChecks >= 3) { scheduleRecovery(); return; }
+                }
                 scheduleHealth(10000);
             });
         });

@@ -15,6 +15,8 @@ class Controller : public QObject
     Q_PROPERTY(QString ip READ ip NOTIFY changed)
     Q_PROPERTY(bool busy READ busy NOTIFY changed)
     Q_PROPERTY(bool online READ online NOTIFY changed)
+    Q_PROPERTY(bool profileStorageLocked READ profileStorageLocked NOTIFY changed)
+    Q_PROPERTY(QString healthDetails READ healthDetails NOTIFY changed)
     Q_PROPERTY(int probeLatencyMs READ probeLatencyMs NOTIFY changed)
     Q_PROPERTY(bool android READ android CONSTANT)
     Q_PROPERTY(QVariantList profiles READ profiles NOTIFY changed)
@@ -47,6 +49,8 @@ public:
     QString ip() const { return exitIp; }
     bool busy() const { return engine.busy() || reconnectTimer.isActive(); }
     bool online() const { return engine.state() == Engine::Online; }
+    bool profileStorageLocked() const { return storageLocked; }
+    QString healthDetails() const { return engine.healthDetails(); }
     int probeLatencyMs() const { return engine.probeLatencyMs(); }
     bool android() const;
     QVariantList profiles() const;
@@ -110,6 +114,8 @@ signals:
     void trafficSample(double downBytesPerSecond, double upBytesPerSecond);
 
 private:
+    bool checkSystemProxy();
+    bool proxyPromptActive = false;
     void startConnection();
     void engineChanged();
     void scheduleReconnect();
@@ -126,8 +132,14 @@ private:
     QString subscriptionUrl, subscriptionMessage;
     QStringList managedLinks;
     QTimer reconnectTimer;
-    bool desiredConnection = false, hadOnline = false, retrying = false;
+    bool desiredConnection = false, retrying = false;
     int reconnectAttempts = 0, failedChecks = 0;
+    bool storageLocked = false, usageDirty = false;
+    QElapsedTimer stableOnlineClock, lastOnlineProbeClock, usageFlushClock;
+    bool coreWasReady = false;
+    bool networkDisconnected() const;
+    void retryAfterDelay();
+    QByteArray savedManualPayload;
     void cancelEndpointChecks();
     void finishEndpointCheck(QTcpSocket* socket, const QString& key, const QString& result);
     QHash<QString, QString> endpointHealth, routeHealth;

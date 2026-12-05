@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(MCAT VERSION 4.5.2 LANGUAGES CXX)
+project(MCAT VERSION 4.6.0 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
@@ -22,7 +22,7 @@ qt_standard_project_setup(REQUIRES 6.8)
 add_library(mcat_config STATIC src/config.cpp)
 target_link_libraries(mcat_config PUBLIC Qt6::Core)
 target_include_directories(mcat_config PUBLIC src)
-qt_add_executable(MCAT MANUAL_FINALIZATION src/main.cpp src/updater.h src/updater.cpp src/controller.cpp src/controller.h src/engine.h src/routeprobe.cpp src/routeprobe.h src/secretstore.cpp src/secretstore.h)
+qt_add_executable(MCAT MANUAL_FINALIZATION src/main.cpp src/updater.h src/updater.cpp src/controller.cpp src/controller.h src/engine.h src/healthprobe.cpp src/routeprobe.cpp src/routeprobe.h src/secretstore.cpp src/secretstore.h src/profilevault.cpp src/profilevault.h)
 set(MCAT_RELEASE_REPOSITORY "brokenken/MCAT" CACHE STRING "Public GitHub owner/repository for updates")
 if(NOT MCAT_RELEASE_REPOSITORY)
   set(MCAT_RELEASE_REPOSITORY "brokenken/MCAT")
@@ -92,6 +92,7 @@ set(mcat_qml_files
   ui/common/ActionButton.qml
   ui/common/AppDialogs.qml
   ui/common/Card.qml
+  ui/common/Mascot.qml
   ui/common/McatField.qml
   ui/common/McatSwitch.qml
   ui/common/NavButton.qml
@@ -192,4 +193,24 @@ if(NOT ANDROID)
     target_compile_options(config_test PRIVATE /utf-8)
   endif()
   add_test(NAME config_test COMMAND config_test)
+  add_executable(proxy_policy_test tests/proxy_policy_test.cpp)
+  target_include_directories(proxy_policy_test PRIVATE src)
+  add_test(NAME proxy_policy_test COMMAND proxy_policy_test)
+  add_executable(recovery_policy_test tests/recovery_policy_test.cpp)
+  target_include_directories(recovery_policy_test PRIVATE src)
+  add_test(NAME recovery_policy_test COMMAND recovery_policy_test)
+  add_executable(profile_vault_test tests/profile_vault_test.cpp src/profilevault.cpp src/secretstore.cpp)
+  target_link_libraries(profile_vault_test PRIVATE mcat_config crypt32)
+  if(MSVC)
+    target_compile_options(profile_vault_test PRIVATE /utf-8)
+  endif()
+  add_test(NAME profile_vault_test COMMAND profile_vault_test)
+  add_test(NAME qml_smoke_test COMMAND $<TARGET_FILE:MCAT> --qml-smoke-test)
+  add_test(NAME qml_mobile_shell_test COMMAND $<TARGET_FILE:MCAT> --qml-smoke-test --qml-smoke-mobile)
+  set_tests_properties(qml_smoke_test qml_mobile_shell_test PROPERTIES RUN_SERIAL TRUE TIMEOUT 25 ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
+  find_program(MCAT_NODE_EXECUTABLE node)
+  if(MCAT_NODE_EXECUTABLE)
+    add_test(NAME connection_quality_test COMMAND "${MCAT_NODE_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/connection_quality_test.js")
+    add_test(NAME speed_history_test COMMAND "${MCAT_NODE_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/speed_history_test.js")
+  endif()
 endif()

@@ -31,7 +31,7 @@ ColumnLayout {
                 model: [0,1,4,5]
                 delegate: NavButton {
                     required property int modelData
-                    ui:shell.ui; section:modelData; vertical:true
+                    ui:shell.ui; section:modelData; vertical:true; compact:true
                     selected: shell.ui.tab === section || (section===1 && shell.ui.tab===3) || (section===4 && shell.ui.tab===2)
                     Layout.fillWidth:true; Layout.fillHeight:true; Layout.preferredWidth:1
                 }

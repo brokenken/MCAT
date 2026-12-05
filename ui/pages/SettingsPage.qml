@@ -37,6 +37,7 @@ ScrollView {
                         ui.appearance.accentColor = "#8B5CF6"
                     }
                 }
+                McatSwitch { ui:page.ui; text:"Анимация капибары"; checked:ui.appearance.mascotAnimation; onToggled:ui.appearance.mascotAnimation=checked; Layout.fillWidth:true }
                 Label { text: "Обновления · " + Qt.application.version; font.bold:true }
                 McatField { ui: page.ui;
                     id: repo
@@ -87,6 +88,6 @@ ScrollView {
             }
         }
         ActionButton { ui: page.ui;text:"Тест Download / Upload (прокси)";Layout.fillWidth:true;Layout.leftMargin:16;Layout.rightMargin:16;enabled:mcat.busy;onClicked:{mcat.diagnose();ui.tab=5}}
-        ActionButton { ui: page.ui;visible:!mcat.android;text:"Восстановить системный прокси";Layout.fillWidth:true;Layout.leftMargin:16;Layout.rightMargin:16;enabled:!mcat.busy;onClicked:mcat.recoverProxy()}
+        ActionButton { ui: page.ui;visible:!mcat.android;text:"Проверить системный прокси";Layout.fillWidth:true;Layout.leftMargin:16;Layout.rightMargin:16;enabled:!mcat.busy;onClicked:mcat.recoverProxy()}
     }
 }

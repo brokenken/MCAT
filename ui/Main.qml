@@ -8,9 +8,9 @@ import "ConnectionQuality.js" as Quality
 ApplicationWindow {
     id: win
     visible: true
-    width: mcat.android ? 440 : 1000
+    width: (mcat.android || qmlSmokeMobile) ? 440 : 1000
     height: mcat.android ? 780 : 780
-    minimumWidth: mcat.android ? 0 : 520
+    minimumWidth: (mcat.android || qmlSmokeMobile) ? 0 : 520
     minimumHeight: mcat.android ? 0 : 580
     title: "MCAT " + Qt.application.version
     color: appearance.backgroundColor
@@ -28,14 +28,24 @@ ApplicationWindow {
     property alias appearance: appearanceSettings
     property alias dialogs: dialogsObject
     property alias trafficHistory: traffic
-    function navigate(index) { tab = index }
+
+    function navigate(index) {
+        tab = index
+    }
+
     Material.background: appearance.backgroundColor
     Material.foreground: "#F5F3FF"
     background: Rectangle {
         gradient: Gradient {
-            GradientStop { position: 0; color: appearance.backgroundColor }
-            GradientStop { position: 0.47; color: Qt.tint(appearance.backgroundColor, Qt.rgba(appearance.accentColor.r, appearance.accentColor.g, appearance.accentColor.b, 0.13)) }
-            GradientStop { position: 1; color: appearance.backgroundColor }
+            GradientStop {
+                position: 0; color: appearance.backgroundColor
+            }
+            GradientStop {
+                position: 0.47; color: Qt.tint(appearance.backgroundColor, Qt.rgba(appearance.accentColor.r, appearance.accentColor.g, appearance.accentColor.b, 0.13))
+            }
+            GradientStop {
+                position: 1; color: appearance.backgroundColor
+            }
         }
     }
     Settings {
@@ -46,9 +56,10 @@ ApplicationWindow {
         property color accentColor: "#8B5CF6"
         property bool purpleThemeMigrated: false
         property bool referenceThemeMigrated: false
+        property bool mascotAnimation: true
         property string repository: releaseRepository
     }
-    Component.onCompleted: Qt.callLater(function() {
+    Component.onCompleted: Qt.callLater(function () {
         if (!appearance.purpleThemeMigrated) {
             // Migrate only the old default palette, not user custom colours.
             if (appearance.backgroundColor.toString().toLowerCase() === "#10141e") appearance.backgroundColor = "#17102D"
@@ -62,16 +73,30 @@ ApplicationWindow {
             if (appearance.panelColor.toString().toLowerCase() === "#2c2045") appearance.panelColor = "#2B1D50"
             appearance.referenceThemeMigrated = true
         }
-        updater.check(appearance.repository.trim() || releaseRepository)
+        if (!qmlSmokeTest) updater.check(appearance.repository.trim() || releaseRepository)
     })
     property int tab: 0
-    onClosing: function(event) { if (!mcat.android) mcat.stop() }
-    TrafficHistory { id: traffic; backend: win.backend }
-    AppDialogs { id: dialogsObject; ui: win }
+    onClosing: function (event) {
+        if (!mcat.android) mcat.stop()
+    }
+    TrafficHistory {
+        id: traffic; backend: win.backend
+    }
+    AppDialogs {
+        id: dialogsObject; ui: win
+    }
     Loader {
         anchors.fill: parent
-        sourceComponent: win.backend.android ? androidLayout : windowsLayout
+        sourceComponent: (win.backend.android || qmlSmokeMobile) ? androidLayout : windowsLayout
     }
-    Component { id: windowsLayout; WindowsShell { ui: win } }
-    Component { id: androidLayout; AndroidShell { ui: win } }
+    Component {
+        id: windowsLayout; WindowsShell {
+            ui: win
+        }
+    }
+    Component {
+        id: androidLayout; AndroidShell {
+            ui: win
+        }
+    }
 }

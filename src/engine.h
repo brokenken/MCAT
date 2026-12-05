@@ -21,6 +21,7 @@ public:
         Degraded,
         Stopping
     };
+    QString healthDetails() const { return healthSummary; }
     int probeLatencyMs() const { return st == Online ? lastProbeMs : -1; }
     State state() const { return st; }
     bool busy() const { return st != Idle; }
@@ -48,6 +49,8 @@ private:
     int lastProbeMs = -1;
     bool exitIpPending = false;
     void refreshExitIp();
+    void probeEndpoint(int endpoint, int session);
+    QString healthSummary = "HTTPS: проверка ещё не выполнялась";
     void resetRequests();
 #ifndef Q_OS_ANDROID
     QProcess validator;
@@ -65,7 +68,7 @@ private:
     QString exe, configFile, backup, logFile, stopError;
     Options opt;
     QStringList links;
-    QByteArray tail;
+    QByteArray tail, pendingLog;
     bool probeBusy = false, metricsBusy = false, proxyOwned = false, diagnosticBusy = false;
     int generation = 0, ticks = 0;
 };

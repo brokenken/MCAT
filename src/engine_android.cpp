@@ -91,6 +91,7 @@ void Engine::resetRequests()
     }
     probeBusy = metricsBusy = diagnosticBusy = exitIpPending = false;
     lastProbeMs = -1;
+    healthSummary = "HTTPS: проверка ещё не выполнялась";
 }
 void Engine::finish()
 {
@@ -174,50 +175,6 @@ void Engine::tick()
                         auto d = QJsonDocument::fromJson(r->readAll());
                         if (d.isObject())
                             emit metrics(d.object());
-                    }
-                }
-                r->deleteLater();
-            });
-}
-void Engine::probe()
-{
-    if (probeBusy || (st != Online && st != Degraded))
-        return;
-    probeBusy = true;
-    int g = generation;
-    QNetworkRequest req(QUrl("https://api.ipify.org"));
-    req.setTransferTimeout(10000);
-    req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
-    req.setAttribute(QNetworkRequest::CacheLoadControlAttribute, QNetworkRequest::AlwaysNetwork);
-    healthClock.start();
-    auto r = proxied.get(req);
-    connect(r, &QNetworkReply::finished, this,
-            [this, r, g]
-            {
-                if (g == generation && (st == Online || st == Degraded))
-                {
-                    probeBusy = false;
-                    auto s = QString::fromUtf8(r->readAll()).trimmed();
-                    QHostAddress a;
-                    if (r->error() == QNetworkReply::NoError &&
-                        r->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() == 200 && a.setAddress(s))
-                    {
-                        try
-                        {
-                            lastProbeMs = int(qMin<qint64>(healthClock.elapsed(), 60000));
-                            emit ip(s);
-                            set(Online, "Подключено");
-                        }
-                        catch (const std::exception& e)
-                        {
-                            fail(QString::fromUtf8(e.what()));
-                        }
-                    }
-                    else
-                    {
-                        emit ip("—");
-                        set(Degraded, "Маршрут недоступен · повторная проверка");
-                        emit log(r->errorString());
                     }
                 }
                 r->deleteLater();

@@ -1,4 +1,9 @@
 #include "controller.h"
+#include "recoverypolicy.h"
+#include "profilevault.h"
+#include <QFile>
+#include <QNetworkInformation>
+#include <QRegularExpression>
 #include "routeprobe.h"
 #include "secretstore.h"
 #include <QNetworkReply>
@@ -48,8 +53,20 @@ Controller::Controller(QObject* p) : QObject(p)
             if (!QFileInfo::exists(source))
                 source = dataPath() + "/settings.json";
         }
-        settings = readJson(source);
-        const auto storedRoutes = settings.value("routes").toArray();
+        if (QFileInfo::exists(source))
+        {
+            QFile input(source);
+            if (!input.open(QIODevice::ReadOnly))
+                throw std::runtime_error("Settings unavailable");
+            QJsonParseError err;
+            const auto doc = QJsonDocument::fromJson(input.readAll(), &err);
+            if (err.error != QJsonParseError::NoError || !doc.isObject())
+                throw std::runtime_error("Invalid settings");
+            settings = doc.object();
+        }
+        const QJsonArray storedRoutes = mcat::openManualProfiles(settings);
+        if (settings.contains("routes_sealed"))
+            savedManualPayload = mcat::manualProfilePayload(storedRoutes);
         const int storedIndex = settings.value("manual").toInt(-1);
         const auto selectedHash = settings.value("manual_profile_hash").toString();
         opt.manual = -1;
@@ -104,22 +121,37 @@ Controller::Controller(QObject* p) : QObject(p)
     }
     catch (...)
     {
-        append("Не удалось прочитать настройки");
+        storageLocked = true;
+        links.clear();
+        managedLinks.clear();
+        opt.manual = -1;
+        message = "Хранилище профилей недоступно · исходный файл сохранён";
+        append(message);
     }
     subscriptionNetwork.setProxy(QNetworkProxy(QNetworkProxy::NoProxy));
     reconnectTimer.setSingleShot(true);
-    connect(&reconnectTimer, &QTimer::timeout, this,
-            [this]
-            {
-                if (desiredConnection)
-                    startConnection();
-            });
+    connect(&reconnectTimer, &QTimer::timeout, this, &Controller::retryAfterDelay);
+#ifndef Q_OS_ANDROID
+    if (!QCoreApplication::arguments().contains("--qml-smoke-test") && QNetworkInformation::loadDefaultBackend())
+    {
+        auto* network = QNetworkInformation::instance();
+        connect(network, &QNetworkInformation::reachabilityChanged, this,
+                [this](QNetworkInformation::Reachability state)
+                {
+                    if (!desiredConnection || !engine.busy())
+                        return;
+                    if (state != QNetworkInformation::Reachability::Disconnected)
+                        engine.probe();
+                });
+    }
+#endif
     connect(&engine, &Engine::changed, this, &Controller::engineChanged);
     connect(&engine, &Engine::healthFailed, this,
             [this]
             {
 #ifndef Q_OS_ANDROID
-                if (desiredConnection && hadOnline && opt.autoReconnect && ++failedChecks >= 3 && !retrying)
+                if (desiredConnection && coreWasReady && opt.autoReconnect &&
+                    ++failedChecks >= mcat::healthFailureLimit && !retrying)
                 {
                     retrying = true;
                     engine.stop();
@@ -150,6 +182,8 @@ Controller::Controller(QObject* p) : QObject(p)
                     up = down = "—";
                     emit changed();
                 }
+                if (usageDirty && (!usageFlushClock.isValid() || usageFlushClock.elapsed() >= 30000))
+                    save();
                 checkTileRequest();
             });
     uiTimer.start(1000);
@@ -160,14 +194,24 @@ Controller::Controller(QObject* p) : QObject(p)
         message = "VPN запущен · проверка маршрута";
     else if (engine.state() == Engine::Stopping)
         message = "Отключение…";
-    syncTileConfig();
+    // Sync the tile only after the settings transaction succeeds.
 #endif
     QTimer::singleShot(0, this,
                        [this]
                        {
-                           checkEndpoints();
-                           refreshSubscription();
-                           checkTileRequest();
+                           const bool smoke = QCoreApplication::arguments().contains("--qml-smoke-test");
+                           if (!smoke)
+                               checkSystemProxy();
+                           if (!storageLocked)
+                           {
+                               save();
+                               if (!smoke)
+                               {
+                                   checkEndpoints();
+                                   refreshSubscription();
+                                   checkTileRequest();
+                               }
+                           }
                        });
 }
 Controller::~Controller()
@@ -198,41 +242,48 @@ Controller::~Controller()
 }
 bool Controller::save()
 {
-    QStringList manualLinks;
-    for (const auto& link : links)
-        if (!managedLinks.contains(link))
-            manualLinks << link;
-    settings["routes"] = QJsonArray::fromStringList(manualLinks);
-    settings["auto_reconnect"] = opt.autoReconnect;
-    settings["manual"] = opt.manual;
-    settings["manual_profile_hash"] =
-        opt.manual >= 0 && opt.manual < links.size() ? hashLink(links.at(opt.manual)) : QString();
-    settings["mode"] = opt.mode;
-    settings["mtu"] = opt.mtu;
-    settings["strict_block"] = opt.strict;
-    settings["block_quic"] = opt.blockQuic;
-    settings["ipv4_dns"] = opt.ipv4Dns;
-    settings["auto_ru_split"] = opt.autoRuSplit;
-    settings["xray_path"] = exe;
-    settings["usage"] = usage;
-    settings["split_mode"] = splitMode();
-    settings["split_apps"] = QJsonArray::fromStringList(opt.splitApps);
+    if (storageLocked)
+        return false;
+    const auto oldSettings = settings;
+    QByteArray payload;
     try
     {
+        QStringList manualLinks;
+        for (const auto& link : links)
+            if (!managedLinks.contains(link))
+                manualLinks << link;
+        payload = mcat::manualProfilePayload(QJsonArray::fromStringList(manualLinks));
+        if (payload != savedManualPayload || !settings.contains("routes_sealed"))
+        {
+            mcat::sealManualProfiles(settings, payload);
+        }
+        settings.remove("routes");
+        settings["auto_reconnect"] = opt.autoReconnect;
+        settings["manual"] = opt.manual;
+        settings["manual_profile_hash"] =
+            opt.manual >= 0 && opt.manual < links.size() ? hashLink(links.at(opt.manual)) : QString();
+        settings["mode"] = opt.mode;
+        settings["mtu"] = opt.mtu;
+        settings["strict_block"] = opt.strict;
+        settings["block_quic"] = opt.blockQuic;
+        settings["ipv4_dns"] = opt.ipv4Dns;
+        settings["auto_ru_split"] = opt.autoRuSplit;
+        settings["xray_path"] = exe;
+        settings["usage"] = usage;
+        settings["split_mode"] = splitMode();
+        settings["split_apps"] = QJsonArray::fromStringList(opt.splitApps);
         writeJson(file, settings);
     }
     catch (...)
     {
-#ifdef Q_OS_ANDROID
-        tileConfigFingerprint.clear();
-        const auto empty = QJniObject::fromString(QString());
-        QJniObject::callStaticMethod<jboolean>("org/mcat/vpn/McatActivity", "saveTileConfig",
-                                               "(Ljava/lang/String;ILjava/lang/String;Z)Z", empty.object<jstring>(),
-                                               jint(0), empty.object<jstring>(), jboolean(false));
-#endif
-        append("Ошибка сохранения настроек");
+        settings = oldSettings;
+        usageFlushClock.start();
+        append("Ошибка защищённого сохранения · прежний файл не изменён");
         return false;
     }
+    savedManualPayload = payload;
+    usageDirty = false;
+    usageFlushClock.start();
 #ifdef Q_OS_ANDROID
     syncTileConfig();
 #endif
@@ -242,6 +293,7 @@ void Controller::append(QString s)
 {
     if (s.trimmed().isEmpty())
         return;
+    s = redactDiagnosticText(s);
     logs += QDateTime::currentDateTime().toString("HH:mm:ss ") + s + "\n";
     if (logs.size() > 24000)
         logs = logs.right(24000);
@@ -293,9 +345,17 @@ QString Controller::duration() const
 }
 void Controller::toggle()
 {
+    if (proxyPromptActive)
+        return;
     if (busy())
     {
         stop();
+        return;
+    }
+    if (storageLocked)
+    {
+        message = "Хранилище профилей недоступно";
+        emit changed();
         return;
     }
     if (checkingRoutes() || subscriptionBusy())
@@ -307,7 +367,7 @@ void Controller::toggle()
         return;
     }
     desiredConnection = true;
-    hadOnline = false;
+    coreWasReady = false;
     retrying = false;
     reconnectAttempts = failedChecks = 0;
     startConnection();
@@ -316,10 +376,26 @@ void Controller::startConnection()
 {
     if (engine.busy() || links.isEmpty() || !desiredConnection)
         return;
+    if (!checkSystemProxy())
+    {
+        desiredConnection = false;
+        retrying = false;
+        reconnectTimer.stop();
+        emit changed();
+        return;
+    }
+    if (!desiredConnection || engine.busy())
+        return;
     retrying = false;
     failedChecks = 0;
     cancelEndpointChecks();
-    save();
+    if (!save())
+    {
+        desiredConnection = false;
+        retrying = false;
+        emit changed();
+        return;
+    }
     previous.clear();
     observations = {};
     metricsClock.invalidate();
@@ -331,7 +407,7 @@ void Controller::startConnection()
     engine.start(exe, links, runOptions);
     if (!engine.busy() && !reconnectTimer.isActive())
     {
-        if (hadOnline && opt.autoReconnect)
+        if (coreWasReady && opt.autoReconnect)
             scheduleReconnect();
         else
             desiredConnection = false;
@@ -346,12 +422,23 @@ void Controller::engineChanged()
         up = down = "—";
         observations = {};
     }
+    if (engine.state() == Engine::Degraded || engine.state() == Engine::Online)
+        coreWasReady = true;
     if (engine.state() == Engine::Online)
     {
-        hadOnline = true;
         failedChecks = 0;
-        reconnectAttempts = 0;
         retrying = false;
+        // Count only a run of successful probes, not time spent asleep/offline.
+        if (!stableOnlineClock.isValid() || !lastOnlineProbeClock.isValid() || lastOnlineProbeClock.elapsed() > 30000)
+            stableOnlineClock.start();
+        lastOnlineProbeClock.start();
+        if (mcat::resetRecoveryBudget(stableOnlineClock.elapsed()))
+            reconnectAttempts = 0;
+    }
+    else
+    {
+        stableOnlineClock.invalidate();
+        lastOnlineProbeClock.invalidate();
     }
     if (!engine.busy())
     {
@@ -360,8 +447,10 @@ void Controller::engineChanged()
         observations = {};
         previous.clear();
         metricsClock.invalidate();
+        if (usageDirty)
+            save();
 #ifndef Q_OS_ANDROID
-        if (desiredConnection && hadOnline && opt.autoReconnect)
+        if (desiredConnection && coreWasReady && opt.autoReconnect)
             scheduleReconnect();
         else
             desiredConnection = false;
@@ -372,11 +461,34 @@ void Controller::engineChanged()
     }
     emit changed();
 }
+bool Controller::networkDisconnected() const
+{
+#ifndef Q_OS_ANDROID
+    const auto* network = QNetworkInformation::instance();
+    return network && network->reachability() == QNetworkInformation::Reachability::Disconnected;
+#else
+    return false;
+#endif
+}
+void Controller::retryAfterDelay()
+{
+    if (!desiredConnection)
+        return;
+    if (networkDisconnected())
+    {
+        message = "Ожидание восстановления сети…";
+        reconnectTimer.start(5000);
+        emit changed();
+        return;
+    }
+    ++reconnectAttempts;
+    startConnection();
+}
 void Controller::scheduleReconnect()
 {
     if (!desiredConnection || !opt.autoReconnect || reconnectTimer.isActive() || engine.busy())
         return;
-    if (reconnectAttempts >= 6)
+    if (!mcat::retryAllowed(desiredConnection, opt.autoReconnect, coreWasReady, reconnectAttempts))
     {
         desiredConnection = false;
         retrying = false;
@@ -384,7 +496,7 @@ void Controller::scheduleReconnect()
         emit changed();
         return;
     }
-    const int seconds = reconnectDelaySeconds(reconnectAttempts++);
+    const int seconds = reconnectDelaySeconds(reconnectAttempts);
     message = QString("Повторное подключение через %1 с").arg(seconds);
     reconnectTimer.start(seconds * 1000);
     emit changed();
@@ -420,6 +532,8 @@ void Controller::clearLog()
 #ifdef Q_OS_ANDROID
 void Controller::syncTileConfig()
 {
+    if (storageLocked)
+        return;
     // Fingerprint only inputs that affect the VPN, not monthly traffic counters.
     auto options = opt;
     options.android = true;
@@ -594,7 +708,7 @@ bool Controller::importClipboard()
 
 bool Controller::importLinks(QString input)
 {
-    if (busy() || checkingRoutes() || subscriptionBusy())
+    if (storageLocked || busy() || checkingRoutes() || subscriptionBusy())
         return false;
     try
     {
@@ -602,9 +716,15 @@ bool Controller::importLinks(QString input)
         const int added = next.size() - links.size();
         if (added > 0)
             cancelEndpointChecks();
+        const auto oldLinks = links;
         links = next;
+        if (!save())
+        {
+            links = oldLinks;
+            emit changed();
+            return false;
+        }
         message = added > 0 ? QString("Добавлено профилей: %1").arg(added) : QStringLiteral("Профили уже добавлены");
-        save();
         emit changed();
         if (added > 0)
             checkEndpoints();
@@ -692,12 +812,18 @@ void Controller::remove(int i)
     cancelEndpointChecks();
     endpointHealth.remove(hashLink(links[i]));
     routeHealth.remove(hashLink(links[i]));
+    const auto oldLinks = links;
+    const int oldManual = opt.manual;
     links.removeAt(i);
     if (opt.manual == i)
         opt.manual = -1;
     else if (opt.manual > i)
         --opt.manual;
-    save();
+    if (!save())
+    {
+        links = oldLinks;
+        opt.manual = oldManual;
+    }
     emit changed();
 }
 void Controller::move(int i, int delta)
@@ -706,20 +832,27 @@ void Controller::move(int i, int delta)
     if (busy() || checkingRoutes() || subscriptionBusy() || i < 0 || j < 0 || i >= links.size() || j >= links.size() ||
         managedLinks.contains(links[i]) || managedLinks.contains(links[j]))
         return;
+    const int oldManual = opt.manual;
     links.swapItemsAt(i, j);
     if (opt.manual == i)
         opt.manual = j;
     else if (opt.manual == j)
         opt.manual = i;
-    save();
+    if (!save())
+    {
+        links.swapItemsAt(i, j);
+        opt.manual = oldManual;
+    }
     emit changed();
 }
 void Controller::select(int i)
 {
     if (busy() || i < 0 || i > links.size())
         return;
+    const int oldManual = opt.manual;
     opt.manual = i - 1;
-    save();
+    if (!save())
+        opt.manual = oldManual;
     emit changed();
 }
 void Controller::setMode(QString v)
@@ -776,19 +909,38 @@ void Controller::setIpv4Dns(bool v)
         emit changed();
     }
 }
+bool Controller::checkSystemProxy()
+{
+#ifdef Q_OS_WIN
+    if (proxyPromptActive)
+        return false;
+    proxyPromptActive = true;
+    bool ready = false;
+    try
+    {
+        ready = confirmCleanSystemProxy();
+        if (!ready)
+        {
+            message = "Системный прокси оставлен без изменений";
+            append(message);
+        }
+    }
+    catch (const std::exception& e)
+    {
+        message = "Проверка прокси: " + QString::fromUtf8(e.what());
+        append(message);
+    }
+    proxyPromptActive = false;
+    return ready;
+#else
+    return true;
+#endif
+}
 void Controller::recoverProxy()
 {
 #ifdef Q_OS_WIN
-    if (!busy())
-        try
-        {
-            restoreProxy(dataPath() + "/proxy-v3-backup.json");
-            append("Прокси восстановлен (если была резервная копия)");
-        }
-        catch (const std::exception& e)
-        {
-            append(e.what());
-        }
+    if (!busy() && checkSystemProxy())
+        append("Проверка системного прокси завершена · прокси отключён");
 #endif
 }
 void Controller::updateMetrics(QJsonObject d)
@@ -841,7 +993,7 @@ void Controller::updateMetrics(QJsonObject d)
         else
             up = down = "—";
         usage[month] = bucket;
-        save();
+        usageDirty = usageDirty || delta;
     }
     else
     {
@@ -902,7 +1054,7 @@ void Controller::loadSubscription()
 }
 void Controller::activateSubscription(QString input)
 {
-    if (busy() || checkingRoutes() || subscriptionBusy())
+    if (storageLocked || busy() || checkingRoutes() || subscriptionBusy())
         return;
     const QUrl url(input.trimmed(), QUrl::StrictMode);
     if (!validSubscriptionUrl(url))

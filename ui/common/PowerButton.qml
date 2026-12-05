@@ -21,7 +21,7 @@ Item {
     Button {
         id: power; anchors.centerIn: parent; width: powerRoot.width * 0.57; height: width
         text: mcat.busy ? "Отключить VPN" : "Подключить VPN"; Accessible.name: text
-        enabled: mcat.busy || (!mcat.checkingRoutes && !mcat.subscriptionBusy)
+        enabled: mcat.busy || (!mcat.profileStorageLocked && !mcat.checkingRoutes && !mcat.subscriptionBusy)
         background: Rectangle {
             radius: width/2; border.width: 1; border.color: Qt.lighter(powerRoot.displayColor,1.12)
             gradient: Gradient { GradientStop { position: 0; color: Qt.lighter(powerRoot.displayColor,1.08) } GradientStop { position: 1; color: Qt.darker(powerRoot.displayColor,1.05) } }
