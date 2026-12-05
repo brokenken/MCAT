@@ -23,7 +23,7 @@
         <service android:name="org.mcat.vpn.McatVpnService" android:permission="android.permission.BIND_VPN_SERVICE" android:exported="true" android:foregroundServiceType="specialUse">
             <intent-filter><action android:name="android.net.VpnService"/></intent-filter>
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="User initiated VPN tunnel"/>
-            <meta-data android:name="android.net.VpnService.SUPPORTS_ALWAYS_ON" android:value="false"/>
+            <meta-data android:name="android.net.VpnService.SUPPORTS_ALWAYS_ON" android:value="true"/>
         </service>
         <service android:name="org.mcat.vpn.McatTileService" android:label="MCAT VPN"
             android:icon="@drawable/ic_mcat_mono" android:permission="android.permission.BIND_QUICK_SETTINGS_TILE" android:exported="true">

@@ -48,14 +48,14 @@ public class McatVpnService extends VpnService {
                 // A package can be reinstalled with another UID. Invalidate the
                 // decision snapshot before stopping the VPN.
                 policyInvalidated = true;
-                finish("error: Список приложений изменился · подключитесь заново");
+                holdBlocked("error: Список приложений изменился · подключитесь заново");
             }
         }
     };
 
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final Handler main = new Handler(Looper.getMainLooper());
-    private ParcelFileDescriptor tun;
+    private volatile ParcelFileDescriptor tun;
     private CoreController core;
     private volatile boolean stopping;
     private boolean submitted;
@@ -64,6 +64,17 @@ public class McatVpnService extends VpnService {
     private boolean reconnectEnabled;
     private int failedChecks, reconnectAttempts;
     private long healthySince = -1, lastHealthyAt = -1;
+    private static final int VPN_NOTIFICATION_ID = 40;
+    private static final long TRAFFIC_INTERVAL_MS = 2000, TRAFFIC_STALE_MS = 6000;
+    // All notification state is main-thread confined except generation (read by worker).
+    private volatile long trafficGeneration;
+    private boolean trafficPending;
+    private McatTrafficRate trafficRate;
+    private long trafficUpdatedAt;
+    // Native core and sample origin are worker-thread confined. The native API
+    // resets counters on read: this worker is its only consumer.
+    private long trafficSampleAt;
+    private final Runnable trafficTick = this::updateTrafficNotification;
     private final Runnable watchdog = this::checkHealth;
     private final Runnable retry = () -> {
         if (!stopping && lastStart != null) worker.execute(() -> startCore(lastStart));
@@ -83,16 +94,23 @@ public class McatVpnService extends VpnService {
     }
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
-        if (intent == null || "stop".equals(intent.getAction())) {
+        final boolean alwaysOn = Build.VERSION.SDK_INT >= 29 && isAlwaysOn();
+        final boolean systemStart = intent == null || VpnService.SERVICE_INTERFACE.equals(intent.getAction());
+        if ((systemStart && !alwaysOn) || (intent != null && "stop".equals(intent.getAction()))) {
             requestStop();
             return START_NOT_STICKY;
         }
-        if (submitted) return START_NOT_STICKY;
+        if (submitted) return alwaysOn ? START_STICKY : START_NOT_STICKY;
         submitted = true;
         try {
-            startForeground(40, notification());
+            startForeground(VPN_NOTIFICATION_ID, notification());
         } catch (RuntimeException error) {
             finish("error: Не удалось запустить фоновую службу Android VPN");
+            return START_NOT_STICKY;
+        }
+        if (systemStart) intent = TileConfig.load(this);
+        if (intent == null) {
+            finish("error: Для Always-on сначала сохраните профиль MCAT и разблокируйте устройство");
             return START_NOT_STICKY;
         }
         if ("stopping".equals(state) || !"start".equals(intent.getAction())) {
@@ -100,10 +118,11 @@ public class McatVpnService extends VpnService {
         } else {
             sessionStartedAt = android.os.SystemClock.elapsedRealtime();
             lastStart = new Intent(intent);
-            reconnectEnabled = intent.getBooleanExtra("reconnect", true);
+            reconnectEnabled = alwaysOn || intent.getBooleanExtra("reconnect", true);
+            state = "starting";
             worker.execute(() -> startCore(lastStart));
         }
-        return START_NOT_STICKY;
+        return alwaysOn ? START_STICKY : START_NOT_STICKY;
     }
 
     private Notification notification() {
@@ -115,14 +134,94 @@ public class McatVpnService extends VpnService {
             new Intent(this, McatActivity.class), pendingFlags);
         PendingIntent stop = PendingIntent.getService(this, 1,
             new Intent(this, McatVpnService.class).setAction("stop"), pendingFlags);
-        return new Notification.Builder(this, "mcat_vpn")
-            .setContentTitle("MCAT VPN")
+        String title, body;
+        switch (state) {
+            case "running":
+                title = "MCAT VPN · Подключено";
+                body = trafficRate != null && android.os.SystemClock.elapsedRealtime() - trafficUpdatedAt <= TRAFFIC_STALE_MS
+                    ? trafficRate.notificationText() : "Измерение трафика…";
+                break;
+            case "reconnecting": title = "MCAT VPN · Переподключение"; body = "Ожидание соединения"; break;
+            case "blocked": title = "MCAT VPN · Заблокировано"; body = "Отключите и подключите VPN заново"; break;
+            case "stopping": title = "MCAT VPN · Отключение"; body = "Остановка VPN"; break;
+            default: title = "MCAT VPN · Подключение"; body = "Запуск защищённого соединения";
+        }
+        Notification.Builder builder = new Notification.Builder(this, "mcat_vpn")
+            .setContentTitle(title)
+            .setContentText(body)
+            .setCategory(Notification.CATEGORY_SERVICE)
+            .setVisibility(Notification.VISIBILITY_PRIVATE)
+            .setOnlyAlertOnce(true)
+            .setShowWhen(false)
             .setSmallIcon(R.drawable.ic_mcat_mono)
             .setContentIntent(open)
-            .setOngoing(true)
-            .addAction(new Notification.Action.Builder(null, "Отключить", stop).build())
-            .build();
+            .setOngoing(true);
+        if (!"stopping".equals(state))
+            builder.addAction(new Notification.Action.Builder(null, "Отключить", stop).build());
+        if (Build.VERSION.SDK_INT >= 31)
+            builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE);
+        return builder.build();
     }
+
+    private void publishNotification() {
+        if (instance != this || !submitted) return;
+        try {
+            NotificationManager manager = getSystemService(NotificationManager.class);
+            if (manager != null) manager.notify(VPN_NOTIFICATION_ID, notification());
+        } catch (RuntimeException ignored) {
+            // Notification permission/OS policy must not tear down the VPN.
+        }
+    }
+
+    // Called on the main thread at every lifecycle transition; invalidates
+    // callbacks queued for the previous core so they cannot resurrect stale rates.
+    private void resetTrafficNotification(boolean running) {
+        ++trafficGeneration;
+        main.removeCallbacks(trafficTick);
+        trafficPending = false;
+        trafficRate = null;
+        trafficUpdatedAt = 0;
+        publishNotification();
+        if (running && !stopping) main.postDelayed(trafficTick, TRAFFIC_INTERVAL_MS);
+    }
+
+    private void updateTrafficNotification() {
+        if (instance != this || stopping || !"running".equals(state)) return;
+        if (trafficRate != null && android.os.SystemClock.elapsedRealtime() - trafficUpdatedAt > TRAFFIC_STALE_MS) {
+            trafficRate = null;
+            publishNotification();
+        }
+        if (!trafficPending) {
+            trafficPending = true;
+            final long generation = trafficGeneration;
+            worker.execute(() -> {
+                if (stopping || generation != trafficGeneration || !"running".equals(state)) return;
+                McatTrafficRate sample = null;
+                long now = android.os.SystemClock.elapsedRealtime();
+                try {
+                    if (core != null) {
+                        String counters = core.queryAllOutboundTrafficStats();
+                        now = android.os.SystemClock.elapsedRealtime();
+                        if (trafficSampleAt != 0) sample = McatTrafficRate.sample(counters, now - trafficSampleAt);
+                        trafficSampleAt = now;
+                    }
+                } catch (RuntimeException | LinkageError ignored) {
+                    trafficSampleAt = 0; // discard the next interval and re-baseline
+                }
+                final McatTrafficRate result = sample;
+                final long sampledAt = now;
+                main.post(() -> {
+                    if (instance != this || stopping || generation != trafficGeneration || !"running".equals(state)) return;
+                    trafficPending = false;
+                    trafficRate = result;
+                    trafficUpdatedAt = sampledAt;
+                    publishNotification();
+                });
+            });
+        }
+        main.postDelayed(trafficTick, TRAFFIC_INTERVAL_MS);
+    }
+
 
     private void configureApplications(Builder builder, int mode, String list) throws Exception {
         if (mode == 0) {
@@ -157,7 +256,13 @@ public class McatVpnService extends VpnService {
         if (mode != 0) {
             JSONArray apps = new JSONArray(list);
             for (int i=0; i<apps.length(); i++) {
-                try { selected.add(getPackageManager().getApplicationInfo(apps.getString(i), 0).uid); }
+                try {
+                    int uid = getPackageManager().getApplicationInfo(apps.getString(i), 0).uid;
+                    String[] shared = getPackageManager().getPackagesForUid(uid);
+                    if (shared == null || shared.length != 1 || !shared[0].equals(apps.getString(i)))
+                        throw new IllegalStateException("Ambiguous/shared UID");
+                    selected.add(uid);
+                }
                 catch (PackageManager.NameNotFoundException e) { throw new MissingApp(apps.getString(i)); }
             }
         }
@@ -190,7 +295,15 @@ public class McatVpnService extends VpnService {
             activeSplitMode = intent.getIntExtra("splitMode", 0);
             final McatUidPolicy policy = resolvePolicy(activeSplitMode, intent.getStringExtra("apps"));
             final String secret = McatCoreConfig.newSecret();
-            String config = McatCoreConfig.harden(intent.getStringExtra("config"), secret).toString();
+            JSONObject hardened = McatCoreConfig.harden(intent.getStringExtra("config"), secret);
+            if (isLockdownEnabled()) {
+                if (activeSplitMode != 0) throw new IllegalStateException("Lockdown requires no application split");
+                JSONArray outbounds = hardened.getJSONArray("outbounds");
+                for (int i = 0; i < outbounds.length(); ++i)
+                    if ("freedom".equals(outbounds.getJSONObject(i).optString("protocol")))
+                        throw new IllegalStateException("Lockdown requires no direct domain split");
+            }
+            String config = hardened.toString();
             JSONArray inbounds = new JSONObject(config).getJSONArray("inbounds");
             int mtu = 1400;
             for (int index = 0; index < inbounds.length(); index++) {
@@ -223,23 +336,30 @@ public class McatVpnService extends VpnService {
                 connectionPolicy(policy, network, srcIP, srcPort, destIP, destPort));
             if (stopping || policyInvalidated) throw new IllegalStateException("Policy invalidated");
             core.startLoop(config, tun.getFd());
+            // Discard startup traffic and establish a monotonic baseline.
+            trafficSampleAt = 0;
+            try {
+                core.queryAllOutboundTrafficStats();
+                trafficSampleAt = android.os.SystemClock.elapsedRealtime();
+            } catch (RuntimeException | LinkageError ignored) { /* stats are optional for VPN operation */ }
             if (stopping || policyInvalidated) throw new IllegalStateException("Policy invalidated");
             proxySecret = secret;
             main.post(() -> {
-                if (!stopping) {
+                if (!stopping && !policyInvalidated && !"blocked".equals(state)) {
                     state = "running";
+                    resetTrafficNotification(true);
                     failedChecks = 0;
                     healthySince = lastHealthyAt = -1;
                     if (reconnectEnabled) scheduleHealth(10000);
                 }
             });
         } catch (MissingApp error) {
-            main.post(() -> finish("error: Приложение недоступно: " + error.getMessage()));
+            main.post(() -> holdBlocked("error: Приложение недоступно: " + error.getMessage()));
         } catch (Exception | LinkageError error) {
             Log.e("MCAT", "VPN startup failed (" + error.getClass().getSimpleName() + ")");
             main.post(() -> {
                 if (reconnectEnabled && reconnectAttempts > 0) scheduleRecovery();
-                else finish("error: Не удалось запустить Xray/TUN на Android");
+                else holdBlocked("error: Не удалось запустить Xray/TUN на Android");
             });
         }
     }
@@ -273,25 +393,27 @@ public class McatVpnService extends VpnService {
     }
 
     private void scheduleRecovery() {
-        if (stopping || !reconnectEnabled) return;
+        if (stopping || policyInvalidated || "blocked".equals(state) || !reconnectEnabled) return;
         main.removeCallbacks(watchdog);
         main.removeCallbacks(retry);
         if (reconnectAttempts >= 6) {
-            finish("error: Переподключение остановлено · подключитесь вручную");
+            holdBlocked("error: Переподключение остановлено · подключитесь вручную");
             return;
         }
         state = "reconnecting";
+        resetTrafficNotification(false);
         long delay = Math.min(60, 2L << reconnectAttempts++) * 1000;
         worker.execute(() -> {
             boolean stopped = cleanup(false);
             main.post(() -> {
-                if (!stopping && stopped) main.postDelayed(retry, delay);
-                else if (!stopping) finish("error: Не удалось безопасно остановить Xray");
+                if (!stopping && !policyInvalidated && !"blocked".equals(state) && stopped) main.postDelayed(retry, delay);
+                else if (!stopping) holdBlocked("error: Не удалось безопасно остановить Xray");
             });
         });
     }
 
     private boolean cleanup(boolean closeTun) {
+        trafficSampleAt = 0;
         proxySecret = "";
         boolean stopped = true;
         try {
@@ -304,7 +426,7 @@ public class McatVpnService extends VpnService {
             Log.w("MCAT", "Xray shutdown failed");
         } finally {
             if (stopped) core = null;
-            if ((closeTun || !stopped) && tun != null) {
+            if (closeTun && tun != null) {
                 try { tun.close(); }
                 catch (IOException error) { Log.w("MCAT", "TUN close failed"); }
                 tun = null;
@@ -313,6 +435,21 @@ public class McatVpnService extends VpnService {
         return stopped;
     }
 
+    // Keep an established TUN while failed/reconfigured. Without OS Lockdown,
+    // this is best-effort: a killed process or revoked VPN can remove the TUN.
+    private void holdBlocked(String result) {
+        if (stopping || "blocked".equals(state)) return;
+        if (tun == null) { finish(result); return; }
+        policyInvalidated = true;
+        proxySecret = "";
+        main.removeCallbacks(watchdog);
+        main.removeCallbacks(retry);
+        state = "blocked";
+        resetTrafficNotification(false);
+        worker.execute(() -> {
+            if (!cleanup(false)) Log.w("MCAT", "Native stop incomplete; OS lockdown recommended");
+        });
+    }
     private void finish(String result) {
         if (stopping) return;
         stopping = true;
@@ -321,6 +458,7 @@ public class McatVpnService extends VpnService {
         main.removeCallbacks(retry);
         terminalState = result;
         state = "stopping";
+        resetTrafficNotification(false);
         worker.execute(() -> {
             cleanup(true);
             main.post(() -> {
@@ -341,6 +479,11 @@ public class McatVpnService extends VpnService {
     @Override public void onDestroy() {
         unregisterReceiver(packageChanges);
         stopping = true;
+        ++trafficGeneration;
+        main.removeCallbacks(trafficTick);
+        trafficPending = false;
+        trafficRate = null;
+        stopForeground(STOP_FOREGROUND_REMOVE);
         proxySecret = "";
         main.removeCallbacks(watchdog);
         main.removeCallbacks(retry);

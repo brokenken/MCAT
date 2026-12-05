@@ -73,18 +73,22 @@ ScrollView {
         }
         Card { ui: page.ui; Layout.leftMargin:16;Layout.rightMargin:16;implicitHeight:settingsCol.implicitHeight+24
             ColumnLayout {id:settingsCol;anchors.fill:parent;anchors.margins:12;spacing:8
-                Small { ui: page.ui;visible:!mcat.android;text:"Путь к xray.exe (Wintun AMD64 рядом)"}
-                McatField { ui: page.ui;visible:!mcat.android; Layout.fillWidth:true;text:mcat.xrayPath;enabled:!mcat.busy;onEditingFinished:mcat.xrayPath=text}
-                ActionButton { ui: page.ui;visible:!mcat.android;text:"Выбрать Xray…";enabled:!mcat.busy;onClicked:ui.dialogs.chooseXray()}
+                Small { ui: page.ui;visible:!mcat.android;text:"Проверенное встроенное ядро Xray"; Layout.fillWidth:true }
+                McatField { ui: page.ui;visible:!mcat.android;Layout.fillWidth:true;text:mcat.xrayPath;readOnly:true }
+                Small { ui: page.ui;visible:!mcat.android && mcat.mode === "local";text:"HTTP 10809 / SOCKS5 TCP 10808 · логин mcat · пароль меняется при каждом подключении";Layout.fillWidth:true }
+                McatSwitch { id:showLocalSecret; ui:page.ui;visible:!mcat.android && mcat.mode === "local" && mcat.busy && mcat.localProxyPassword.length > 0;text:"Показать пароль текущего сеанса";checked:false;onVisibleChanged:if(!visible) checked=false;Layout.fillWidth:true }
+                McatField { ui: page.ui;visible:showLocalSecret.visible && showLocalSecret.checked;Layout.fillWidth:true;readOnly:true;echoMode:TextInput.Normal;text:visible?mcat.localProxyPassword:"" }
+                Small { ui: page.ui;visible:!mcat.android && mcat.mode === "system";text:"Совместимый системный HTTP-прокси: без авторизации, доступен другим локальным приложениям. Для изоляции используйте TUN.";Layout.fillWidth:true }
                 Small { ui: page.ui;visible: mcat.mode === "tun";text:"MTU · изменение после переподключения"}
                 SpinBox {visible: mcat.mode === "tun";from:1280;to:9000;stepSize:20;value:mcat.mtu;editable:true;enabled:!mcat.busy;onValueModified:mcat.mtu=value;Layout.fillWidth:true}
                 McatSwitch { ui: page.ui;text:"Автоматическое переподключение";checked:mcat.autoReconnect;enabled:!mcat.busy;onToggled:mcat.autoReconnect=checked;Layout.fillWidth:true}
                 Small { ui: page.ui;text:"Восстановление после нескольких неудачных HTTPS-проверок. Ручное отключение отменяет повторы. Не является Kill Switch.";Layout.fillWidth:true}
                 Small { ui: page.ui;visible:mcat.android;text:"Android: добавьте MCAT VPN в шторке быстрых настроек. При включении откроется приложение.";Layout.fillWidth:true}
+                Small { ui: page.ui;visible:mcat.android;text:"Скорость и отключение доступны в уведомлении VPN. Android 13+: если уведомление скрыто, разрешите уведомления MCAT в системных настройках.";Layout.fillWidth:true}
                 McatSwitch { ui: page.ui;visible: mcat.mode === "tun";text:"Блокировать QUIC (UDP 443)";checked:mcat.blockQuic;enabled:!mcat.busy;onToggled:mcat.blockQuic=checked;Layout.fillWidth:true}
                 McatSwitch { ui: page.ui;visible: mcat.mode === "tun";text:"DNS: только IPv4-ответы";checked:mcat.ipv4Dns;enabled:!mcat.busy;onToggled:mcat.ipv4Dns=checked;Layout.fillWidth:true}
-                McatSwitch { ui: page.ui;visible: !mcat.android && mcat.mode === "tun";text:"WFP: защита при активном TUN";checked:mcat.strict;enabled:!mcat.busy;onToggled:mcat.strict=checked;Layout.fillWidth:true}
-                Small { ui: page.ui;text:mcat.android?"Android 10+: строгая проверка UID, неизвестные соединения блокируются. Внутренний прокси защищён паролем. Метрики маршрутов временно недоступны. Always-on и системный Kill Switch пока не поддерживаются.":"Windows TUN требует прав администратора. WFP не является постоянным kill switch.";Layout.fillWidth:true}
+                McatSwitch { ui: page.ui;visible: !mcat.android && mcat.mode === "tun";text:"Строгий TUN: WFP + DoH, без split/UDP";checked:mcat.strict;enabled:!mcat.busy;onToggled:mcat.strict=checked;Layout.fillWidth:true}
+                Small { ui: page.ui;text:mcat.android?"Android 10+: проверка UID, защищённый прокси. Always-on/Lockdown — экспериментальный режим Android. Для Lockdown отключите split и прямую маршрутизацию. Метрики временно недоступны.":"TUN требует установки в Program Files и UAC. Строгий режим блокирует UDP, кроме перехваченного DNS. WFP ядра не является постоянным Kill Switch. Метрики временно недоступны.";Layout.fillWidth:true}
             }
         }
         ActionButton { ui: page.ui;text:"Тест Download / Upload (прокси)";Layout.fillWidth:true;Layout.leftMargin:16;Layout.rightMargin:16;enabled:mcat.busy;onClicked:{mcat.diagnose();ui.tab=5}}

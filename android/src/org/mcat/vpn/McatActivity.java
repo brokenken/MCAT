@@ -18,6 +18,7 @@ import org.qtproject.qt.android.bindings.QtActivity;
 public class McatActivity extends QtActivity {
     private static volatile McatActivity instance;
     private static final int VPN_REQUEST = 4100;
+    private static final int VPN_NOTIFICATION_REQUEST = 4101;
     private static final Object probeLock = new Object();
     private static boolean routeProbeActive;
     private Intent pendingStart;
@@ -63,6 +64,9 @@ public class McatActivity extends QtActivity {
     @Override public void onCreate(Bundle bundle) {
         super.onCreate(bundle);
         instance = this;
+        // A tile/always-on start can occur without an Activity. Offer the
+        // permission when the user next opens an already active MCAT.
+        if (McatVpnService.instance != null) maybeRequestVpnNotifications();
     }
 
     @Override public void onDestroy() {
@@ -117,7 +121,22 @@ public class McatActivity extends QtActivity {
     private void launchVpn() {
         Intent start = pendingStart;
         pendingStart = null;
-        if (start != null) startForegroundService(start);
+        if (start != null) {
+            startForegroundService(start);
+            maybeRequestVpnNotifications();
+        }
+    }
+
+    private void maybeRequestVpnNotifications() {
+        if (android.os.Build.VERSION.SDK_INT < 33 ||
+            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) return;
+        android.content.SharedPreferences prefs = getSharedPreferences("mcat_notification_permission", MODE_PRIVATE);
+        if (prefs.getBoolean("asked", false)) return;
+        // Never block VPN startup on a notification permission decision.
+        try {
+            requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, VPN_NOTIFICATION_REQUEST);
+            prefs.edit().putBoolean("asked", true).apply();
+        } catch (RuntimeException ignored) { /* user may grant it later in system Settings */ }
     }
 
     @Override public void onActivityResult(int request, int result, Intent data) {
@@ -167,14 +186,28 @@ public class McatActivity extends QtActivity {
         return activity == null ? "" : new java.io.File(activity.getCacheDir(), "updates").getPath();
     }
 
+    public static boolean verifyReleaseSignature(String modulus, String message, String signature) {
+        return McatUpdatePolicy.verify(modulus, message, signature);
+    }
+    private static byte[][] signerBytes(android.content.pm.SigningInfo info) {
+        if (info == null) return null;
+        android.content.pm.Signature[] signatures = info.getApkContentsSigners();
+        if (signatures == null) return null;
+        byte[][] result = new byte[signatures.length][];
+        for (int i = 0; i < signatures.length; ++i) result[i] = signatures[i].toByteArray();
+        return result;
+    }
     public static String installUpdate(String path) {
         McatActivity activity = instance;
         if (activity == null) return "Откройте MCAT и повторите установку";
         try {
             PackageManager manager = activity.getPackageManager();
-            android.content.pm.PackageInfo apk = manager.getPackageArchiveInfo(path, 0);
+            android.content.pm.PackageInfo apk = manager.getPackageArchiveInfo(path, PackageManager.GET_SIGNING_CERTIFICATES);
             if (apk == null || !activity.getPackageName().equals(apk.packageName))
                 return "Пакет не принадлежит MCAT";
+            android.content.pm.PackageInfo installed = manager.getPackageInfo(activity.getPackageName(), PackageManager.GET_SIGNING_CERTIFICATES);
+            if (!McatUpdatePolicy.eligible(installed.getLongVersionCode(), apk.getLongVersionCode(), signerBytes(installed.signingInfo), signerBytes(apk.signingInfo)))
+                return "Подпись APK не совпадает или версия не новее установленной";
             if (!manager.canRequestPackageInstalls()) {
                 activity.startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                     android.net.Uri.parse("package:" + activity.getPackageName())));
@@ -186,7 +219,7 @@ public class McatActivity extends QtActivity {
                 .setDataAndType(uri, "application/vnd.android.package-archive")
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));
             return "Проверьте запрос системного установщика";
-        } catch (RuntimeException error) {
+        } catch (Exception error) {
             return "Не удалось открыть системный установщик";
         }
     }

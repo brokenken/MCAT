@@ -24,6 +24,7 @@ class Controller : public QObject
     Q_PROPERTY(int selected READ selected WRITE select NOTIFY changed)
     Q_PROPERTY(QString mode READ mode WRITE setMode NOTIFY changed)
     Q_PROPERTY(QString xrayPath READ xrayPath WRITE setPath NOTIFY changed)
+    Q_PROPERTY(QString localProxyPassword READ localProxyPassword NOTIFY changed)
     Q_PROPERTY(int mtu READ mtu WRITE setMtu NOTIFY changed)
     Q_PROPERTY(bool blockQuic READ blockQuic WRITE setQuic NOTIFY changed)
     Q_PROPERTY(bool strict READ strict WRITE setStrict NOTIFY changed)
@@ -58,6 +59,7 @@ public:
     int selected() const { return opt.manual + 1; }
     QString mode() const { return opt.mode; }
     QString xrayPath() const { return exe; }
+    QString localProxyPassword() const { return engine.localProxyPassword(); }
     int mtu() const { return opt.mtu; }
     bool blockQuic() const { return opt.blockQuic; }
     bool strict() const { return opt.strict; }

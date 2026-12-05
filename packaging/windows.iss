@@ -2,8 +2,10 @@
 AppId=org.mcat.vpn
 AppName=MCAT
 AppVersion={#ReleaseVersion}
-DefaultDirName={localappdata}\Programs\MCAT
-PrivilegesRequired=lowest
+DefaultDirName={autopf}\MCAT
+PrivilegesRequired=admin
+UsePreviousAppDir=no
+DisableDirPage=yes
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir=..\release
@@ -16,4 +18,4 @@ Source: "..\dist\MCAT\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion 
 [Icons]
 Name: "{userprograms}\MCAT"; Filename: "{app}\bin\MCAT.exe"
 [Run]
-Filename: "{app}\bin\MCAT.exe"; Description: "Start MCAT"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\bin\MCAT.exe"; Description: "Start MCAT"; Flags: nowait postinstall skipifsilent runasoriginaluser

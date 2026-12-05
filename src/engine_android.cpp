@@ -27,13 +27,18 @@ Engine::Engine(QObject* p) : QObject(p)
         deadline.start();
         set(Starting, "Запуск Android VPN…");
     }
+    else if (state == "blocked")
+        set(Degraded, "VPN заблокирован · отключите и подключите заново");
     else if (state == "stopping")
         set(Stopping, "Отключение…");
 }
 bool Engine::syncAndroidProxy()
 {
-    const auto secret = QJniObject::callStaticObjectMethod("org/mcat/vpn/McatVpnService", "sessionProxySecret", "()Ljava/lang/String;").toString();
-    if (secret.size() != 64) return false;
+    const auto secret =
+        QJniObject::callStaticObjectMethod("org/mcat/vpn/McatVpnService", "sessionProxySecret", "()Ljava/lang/String;")
+            .toString();
+    if (secret.size() != 64)
+        return false;
     if (secret != androidProxySecret)
     {
         ++generation;
@@ -100,7 +105,7 @@ void Engine::resetRequests()
         for (auto* reply : replies)
             if (reply->isRunning())
                 reply->abort();
-        manager->clearConnectionCache();
+        manager->clearAccessCache();
     }
     probeBusy = metricsBusy = diagnosticBusy = exitIpPending = false;
     lastProbeMs = -1;
@@ -139,6 +144,19 @@ void Engine::tick()
             finish();
         return;
     }
+    if (js == "blocked")
+    {
+        if (healthSummary != "VPN заблокирован")
+        {
+            ++generation;
+            resetRequests();
+            androidProxySecret.clear();
+            healthSummary = "VPN заблокирован";
+            emit ip("—");
+            set(Degraded, "VPN заблокирован · отключите и подключите заново");
+        }
+        return;
+    }
     if (js == "stopping")
     {
         if (st != Stopping)
@@ -158,7 +176,8 @@ void Engine::tick()
         emit ip("—");
         set(Starting, "Android VPN · переподключение…");
     }
-    if (js == "running" && !syncAndroidProxy()) return;
+    if (js == "running" && !syncAndroidProxy())
+        return;
     if (js == "running" && (st == Starting || st == Idle))
     {
         set(Degraded, "Проверка маршрута…");
@@ -178,7 +197,8 @@ void Engine::tick()
 }
 void Engine::diagnostics()
 {
-    if (!syncAndroidProxy()) return;
+    if (!syncAndroidProxy())
+        return;
     if (diagnosticBusy || (st != Online && st != Degraded))
         return;
     diagnosticBusy = true;

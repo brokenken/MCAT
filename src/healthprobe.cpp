@@ -11,7 +11,8 @@
 void Engine::probe()
 {
 #ifdef Q_OS_ANDROID
-    if (!syncAndroidProxy()) return;
+    if (!syncAndroidProxy())
+        return;
 #endif
     if (probeBusy || (st != Online && st != Degraded))
         return;
@@ -22,6 +23,14 @@ void Engine::probeEndpoint(int endpoint, int session)
 {
     if (session != generation || (st != Online && st != Degraded))
         return;
+#ifdef Q_OS_WIN
+    if (!ownedLoopbackListener(proc, httpPort))
+    {
+        probeBusy = false;
+        fail("MCAT HTTP listener ownership changed");
+        return;
+    }
+#endif
     const bool ipCheck = endpoint == 1;
     const QString name = ipCheck ? QStringLiteral("api.ipify.org") : QStringLiteral("www.gstatic.com");
     const QUrl url(ipCheck ? QStringLiteral("https://api.ipify.org")
@@ -83,7 +92,13 @@ void Engine::probeEndpoint(int endpoint, int session)
 #ifdef Q_OS_WIN
                     if (opt.mode == "system" && !proxyOwned)
                     {
-                        enableProxy(backup);
+                        // Never install a proxy that is not owned by our core.
+                        if (!ownedLoopbackListener(proc, httpPort))
+                        {
+                            fail("MCAT HTTP listener ownership changed");
+                            return;
+                        }
+                        enableProxy(backup, httpPort);
                         proxyOwned = true;
                     }
 #endif
@@ -106,6 +121,13 @@ void Engine::refreshExitIp()
 {
     if (exitIpPending)
         return;
+#ifdef Q_OS_WIN
+    if (!ownedLoopbackListener(proc, httpPort))
+    {
+        fail("MCAT HTTP listener ownership changed");
+        return;
+    }
+#endif
     exitIpPending = true;
     const int session = generation;
     QNetworkRequest req(QUrl(QStringLiteral("https://api.ipify.org")));

@@ -61,6 +61,7 @@ namespace
     {
         QNetworkRequest req(url);
         req.setTransferTimeout(30000);
+        req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
         req.setRawHeader("User-Agent", "MCAT/" MCAT_VERSION);
         return req;
     }
@@ -119,6 +120,15 @@ void Updater::check(const QString& repository)
                         QByteArray::fromBase64(marker.match(release.value("body").toString()).captured(1).toLatin1());
                     if (!verifyWindows(tag.toLatin1() + "\n" + assetName.toLatin1() + "\n" + digest + "\n", signature))
                         return finish("Подпись релиза " + tag + " не подтверждена. Проверьте ключ сборки.");
+#else
+                    static const QRegularExpression apkMarker(R"((?:^|\n)MCAT-APK-RSA-SHA256: ([A-Za-z0-9+/=]+)\r?(?:\n|$))");
+                    const auto apkSignature = apkMarker.match(release.value("body").toString()).captured(1);
+                    const auto modulus = QJniObject::fromString(QStringLiteral(MCAT_UPDATE_MODULUS));
+                    const auto message = QJniObject::fromString(QString::fromLatin1(tag.toLatin1() + "\n" + assetName.toLatin1() + "\n" + digest + "\n"));
+                    const auto sig = QJniObject::fromString(apkSignature);
+                    if (!QJniObject::callStaticMethod<jboolean>(activity, "verifyReleaseSignature",
+                        "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Z", modulus.object<jstring>(), message.object<jstring>(), sig.object<jstring>()))
+                        return finish("Подпись APK-релиза не подтверждена");
 #endif
                     url = QUrl("https://github.com/" + repository + "/releases/download/" + tag + "/" + assetName);
                     version = tag;

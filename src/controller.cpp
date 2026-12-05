@@ -37,7 +37,8 @@ bool Controller::android() const
 #ifdef Q_OS_ANDROID
     return true;
 #else
-    return QCoreApplication::arguments().contains("--qml-smoke-test") && QCoreApplication::arguments().contains("--qml-smoke-mobile");
+    return QCoreApplication::arguments().contains("--qml-smoke-test") &&
+        QCoreApplication::arguments().contains("--qml-smoke-mobile");
 #endif
 }
 Controller::Controller(QObject* p) : QObject(p)
@@ -46,7 +47,8 @@ Controller::Controller(QObject* p) : QObject(p)
     opt.android = android();
     // Smoke tests use the real backend's public properties, but never touch
     // DPAPI, profile persistence, subscriptions or system proxy dialogs.
-    if (QCoreApplication::arguments().contains("--qml-smoke-test")) return;
+    if (QCoreApplication::arguments().contains("--qml-smoke-test"))
+        return;
     try
     {
         auto source = file;
@@ -111,8 +113,7 @@ Controller::Controller(QObject* p) : QObject(p)
         opt.ipv4Dns = settings.value("ipv4_dns").toBool();
         opt.autoRuSplit = settings.value("auto_ru_split").toBool(false);
         opt.autoReconnect = settings.value("auto_reconnect").toBool(true);
-        exe = settings.value("xray_path").toString();
-        if (!android() && exe.isEmpty())
+        if (!android())
             exe = QCoreApplication::applicationDirPath() + "/core/xray.exe";
         usage = settings.value("usage").toObject();
         const int split = settings.value("split_mode").toInt();
@@ -199,27 +200,31 @@ Controller::Controller(QObject* p) : QObject(p)
         message = "Отключение…";
     // Sync the tile only after the settings transaction succeeds.
 #endif
-    QTimer::singleShot(0, this,
-                       [this]
-                       {
-                           const bool smoke = QCoreApplication::arguments().contains("--qml-smoke-test");
-                           if (!smoke)
-                               checkSystemProxy();
-                           if (!storageLocked)
-                           {
-                               save();
-                               if (!smoke)
-                               {
-                                   checkEndpoints();
-                                   refreshSubscription();
-                                   checkTileRequest();
-                               }
-                           }
-                       });
+    QTimer::singleShot(
+        0, this,
+        [this]
+        {
+            const bool smoke = QCoreApplication::arguments().contains("--qml-smoke-test");
+            const bool proxyReady = smoke || checkSystemProxy();
+            if (!storageLocked)
+            {
+                save();
+                if (!smoke)
+                {
+                    checkTileRequest(); // Direct endpoint/subscription requests require an explicit user action.
+#ifdef Q_OS_WIN
+                    if (proxyReady && opt.mode == "tun" && isAdmin() && !busy() &&
+                        QCoreApplication::arguments().contains("--elevated-restart"))
+                        toggle(); // Resume only the connection explicitly approved before UAC.
+#endif
+                }
+            }
+        });
 }
 Controller::~Controller()
 {
-    if (QCoreApplication::arguments().contains("--qml-smoke-test")) return;
+    if (QCoreApplication::arguments().contains("--qml-smoke-test"))
+        return;
     desiredConnection = false;
     reconnectTimer.stop();
     engine.disconnect(this);
@@ -246,7 +251,8 @@ Controller::~Controller()
 }
 bool Controller::save()
 {
-    if (QCoreApplication::arguments().contains("--qml-smoke-test")) return true;
+    if (QCoreApplication::arguments().contains("--qml-smoke-test"))
+        return true;
     if (storageLocked)
         return false;
     const auto oldSettings = settings;
@@ -731,8 +737,6 @@ bool Controller::importLinks(QString input)
         }
         message = added > 0 ? QString("Добавлено профилей: %1").arg(added) : QStringLiteral("Профили уже добавлены");
         emit changed();
-        if (added > 0)
-            checkEndpoints();
         return true;
     }
     catch (const std::exception& error)
@@ -1179,7 +1183,6 @@ void Controller::applySubscription(const QStringList& profiles, const QString& u
         opt.manual = oldManual;
         throw std::runtime_error("Cannot persist subscription");
     }
-    checkEndpoints();
 }
 void Controller::removeSubscription()
 {
@@ -1210,5 +1213,4 @@ void Controller::removeSubscription()
         subscriptionMessage = "Не удалось удалить подписку · сохранённые профили оставлены";
     }
     emit changed();
-    checkEndpoints();
 }

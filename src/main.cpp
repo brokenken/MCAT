@@ -30,28 +30,43 @@
 #include <QGuiApplication>
 #endif
 
-namespace {
-std::atomic<const char*> smokePhase{"before QApplication"};
-void smokeLog(const char* phase) {
-    smokePhase.store(phase);
-    std::fprintf(stderr, "MCAT QML smoke: %s\n", phase);
-    std::fflush(stderr);
-}
-void smokeMessages(QtMsgType type, const QMessageLogContext&, const QString& message) {
-    const auto bytes = message.toUtf8();
-    std::fprintf(stderr, "Qt[%d] %s\n", int(type), bytes.constData());
-    std::fflush(stderr);
-}
-}
+namespace
+{
+    std::atomic<const char*> smokePhase{"before QApplication"};
+    void smokeLog(const char* phase)
+    {
+        smokePhase.store(phase);
+        std::fprintf(stderr, "MCAT QML smoke: %s\n", phase);
+        std::fflush(stderr);
+    }
+    void smokeMessages(QtMsgType type, const QMessageLogContext&, const QString& message)
+    {
+        const auto bytes = message.toUtf8();
+        std::fprintf(stderr, "Qt[%d] %s\n", int(type), bytes.constData());
+        std::fflush(stderr);
+    }
+} // namespace
 int main(int argc, char** argv)
 {
     bool earlySmoke = false;
-    for (int i=1; i<argc; ++i) if (std::strcmp(argv[i], "--qml-smoke-test") == 0) earlySmoke = true;
-    if (earlySmoke) {
+    for (int i = 1; i < argc; ++i)
+        if (std::strcmp(argv[i], "--qml-smoke-test") == 0)
+            earlySmoke = true;
+    if (earlySmoke)
+    {
 #ifdef Q_OS_WIN
         SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
 #endif
-        qputenv("QT_QPA_PLATFORM", "offscreen");
+        // Native Windows QPA is guaranteed by deployment; software scene graph
+        // rendering does not require the optional offscreen platform plugin.
+        if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM"))
+        {
+#ifdef Q_OS_WIN
+            qputenv("QT_QPA_PLATFORM", "windows");
+#else
+            qputenv("QT_QPA_PLATFORM", "offscreen");
+#endif
+        }
         qputenv("QT_QUICK_BACKEND", "software");
         qputenv("QSG_RENDER_LOOP", "basic");
         qputenv("QT_FORCE_STDERR_LOGGING", "1");
@@ -60,12 +75,15 @@ int main(int argc, char** argv)
         smokeLog("before QApplication");
         // Independent of Qt's event loop: a hung loader or destructor still
         // fails the test and reports its last phase before CTest's 25s limit.
-        std::thread([] {
-            std::this_thread::sleep_for(std::chrono::seconds(20));
-            std::fprintf(stderr, "MCAT QML smoke HANG: %s\n", smokePhase.load());
-            std::fflush(stderr);
-            std::_Exit(5);
-        }).detach();
+        std::thread(
+            []
+            {
+                std::this_thread::sleep_for(std::chrono::seconds(20));
+                std::fprintf(stderr, "MCAT QML smoke HANG: %s\n", smokePhase.load());
+                std::fflush(stderr);
+                std::_Exit(5);
+            })
+            .detach();
     }
 #ifdef Q_OS_WIN
     QApplication app(argc, argv);
@@ -74,7 +92,12 @@ int main(int argc, char** argv)
     QGuiApplication app(argc, argv);
 #endif
     const bool smoke = earlySmoke;
-    if (smoke) { smokeLog("QApplication ready"); QQuickWindow::setSceneGraphBackend(QStringLiteral("software")); }
+    if (smoke)
+    {
+        smokeLog("QApplication ready");
+        qInfo().noquote() << "MCAT QML smoke platform:" << QGuiApplication::platformName();
+        QQuickWindow::setSceneGraphBackend(QStringLiteral("software"));
+    }
     std::unique_ptr<QTemporaryDir> testDir;
     if (smoke)
     {
@@ -95,10 +118,12 @@ int main(int argc, char** argv)
     const int lockWaitMs = app.arguments().contains("--elevated-restart") ? 10000 : 0;
     if (!lock.tryLock(lockWaitMs))
         return 2;
-    if (smoke) smokeLog("construct Controller/Updater");
+    if (smoke)
+        smokeLog("construct Controller/Updater");
     Controller controller;
     Updater updater;
-    if (smoke) smokeLog("construct QML engine");
+    if (smoke)
+        smokeLog("construct QML engine");
     bool qmlWarnings = false;
     QQmlApplicationEngine e;
     e.rootContext()->setContextProperty("updater", &updater);
@@ -116,31 +141,45 @@ int main(int argc, char** argv)
                                  qmlWarnings = true;
                              }
                          });
-    if (smoke) smokeLog("load Mcat.Main");
+    if (smoke)
+        smokeLog("load Mcat.Main");
     e.loadFromModule("Mcat", "Main");
-    if (smoke) smokeLog("Mcat.Main loaded");
+    if (smoke)
+        smokeLog("Mcat.Main loaded");
     if (e.rootObjects().isEmpty())
         return 1;
     if (smoke)
     {
         auto* root = e.rootObjects().constFirst();
         auto visited = std::make_shared<int>(0);
-        for (int i = 0; i < 6; ++i) {
-            QTimer::singleShot(150 + i * 250, &app, [root, i, &qmlWarnings] {
-                std::fprintf(stderr, "MCAT QML smoke: navigate %d\n", i); std::fflush(stderr);
-                if (!root->setProperty("tab", i)) qmlWarnings = true;
-            });
-            QTimer::singleShot(300 + i * 250, &app, [root, i, visited, &qmlWarnings] {
-                if (root->property("tab").toInt() != i) qmlWarnings = true;
-                else *visited |= (1 << i);
-            });
+        for (int i = 0; i < 6; ++i)
+        {
+            QTimer::singleShot(150 + i * 250, &app,
+                               [root, i, &qmlWarnings]
+                               {
+                                   std::fprintf(stderr, "MCAT QML smoke: navigate %d\n", i);
+                                   std::fflush(stderr);
+                                   if (!root->setProperty("tab", i))
+                                       qmlWarnings = true;
+                               });
+            QTimer::singleShot(300 + i * 250, &app,
+                               [root, i, visited, &qmlWarnings]
+                               {
+                                   if (root->property("tab").toInt() != i)
+                                       qmlWarnings = true;
+                                   else
+                                       *visited |= (1 << i);
+                               });
         }
-        QTimer::singleShot(2000, &app, [&app, &qmlWarnings, visited] {
-            smokeLog("navigation complete; exit event loop");
-            app.exit(qmlWarnings || *visited != 63 ? 4 : 0);
-        });
+        QTimer::singleShot(2000, &app,
+                           [&app, &qmlWarnings, visited]
+                           {
+                               smokeLog("navigation complete; exit event loop");
+                               app.exit(qmlWarnings || *visited != 63 ? 4 : 0);
+                           });
     }
     const int result = app.exec();
-    if (smoke) smokeLog("event loop exited; destroying objects");
+    if (smoke)
+        smokeLog("event loop exited; destroying objects");
     return result;
 }

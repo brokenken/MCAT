@@ -18,6 +18,9 @@ public class McatCoreConfigTest {
         JSONObject c = McatCoreConfig.harden(fixture, secret);
         JSONArray in = c.getJSONArray("inbounds"), out = c.getJSONArray("outbounds");
         check(in.length() == 2 && !c.has("metrics") && !c.has("api"));
+        check(c.has("stats"));
+        JSONObject system = c.getJSONObject("policy").getJSONObject("system");
+        check(system.getBoolean("statsOutboundUplink") && system.getBoolean("statsOutboundDownlink"));
         JSONObject http = in.getJSONObject(1);
         check(http.getString("listen").equals("127.0.0.1") && http.getInt("port") == 10809);
         check(http.getJSONObject("settings").getJSONArray("accounts").getJSONObject(0).getString("pass").equals(secret));
@@ -29,6 +32,7 @@ public class McatCoreConfigTest {
             if (tags == null) { check(r.getString("outboundTag").equals("mcat-block")); continue; }
             for(int j=0;j<tags.length();j++) {
                 check(!tags.getString(j).equals("mcat-socks"));
+                if (tags.getString(j).equals("mcat-http")) check(!"mcat-direct".equals(r.optString("outboundTag")));
                 if(tags.getString(j).equals("mcat-tun")) {
                     check(tags.length()==1); tunCount++;
                     if(i == rules.length()-2) check(r.getString("outboundTag").equals("mcat-block"));

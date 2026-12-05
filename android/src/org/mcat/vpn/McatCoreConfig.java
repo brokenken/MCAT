@@ -47,6 +47,15 @@ final class McatCoreConfig {
         config.put("inbounds", in);
         config.remove("metrics");
         config.remove("api");
+        // Private JNI counter reader only. No metrics/API listener is restored.
+        config.put("stats", new JSONObject());
+        JSONObject policy = config.optJSONObject("policy");
+        if (policy == null) policy = new JSONObject();
+        JSONObject system = policy.optJSONObject("system");
+        if (system == null) system = new JSONObject();
+        system.put("statsOutboundUplink", true).put("statsOutboundDownlink", true);
+        policy.put("system", system);
+        config.put("policy", policy);
         // Make an unmatched connection fail closed, including non-TCP/UDP.
         JSONArray oldOut = config.getJSONArray("outbounds"), out = new JSONArray();
         int blocks = 0;
@@ -79,7 +88,9 @@ final class McatCoreConfig {
             for (int j = 0; j < tags.length(); j++) {
                 String tag = tags.getString(j);
                 if (TUN.equals(tag)) tun = true;
-                else if (HTTP.equals(tag) || "mcat-dns-upstream".equals(tag)) other.put(tag);
+                else if (HTTP.equals(tag)) {
+                    if (!"mcat-direct".equals(rule.optString("outboundTag"))) other.put(tag);
+                } else if ("mcat-dns-upstream".equals(tag)) other.put(tag);
                 else if (!"mcat-socks".equals(tag)) throw new IllegalArgumentException("Unexpected routing tag");
             }
             if (tun) {
@@ -98,7 +109,7 @@ final class McatCoreConfig {
         rules.put(new JSONObject().put("type", "field").put("network", "tcp,udp").put("outboundTag", BLOCK));
         routing.put("rules", rules);
         // Never allow Android debug logging to record proxy credentials or destinations.
-        config.put("log", new JSONObject().put("loglevel", "warning"));
+        config.put("log", new JSONObject().put("loglevel", "warning").put("access", "none"));
         return config;
     }
 }

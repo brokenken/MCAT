@@ -5,6 +5,9 @@
 #include <QTimer>
 #include <QNetworkAccessManager>
 #include <QElapsedTimer>
+#ifndef Q_OS_ANDROID
+#include "windowssecurity.h"
+#endif
 
 class Engine : public QObject
 {
@@ -25,6 +28,14 @@ public:
     int probeLatencyMs() const { return st == Online ? lastProbeMs : -1; }
     State state() const { return st; }
     bool busy() const { return st != Idle; }
+    QString localProxyPassword() const
+    {
+#ifndef Q_OS_ANDROID
+        return opt.mode == "local" && st != Idle ? proxySecret : QString{};
+#else
+        return {};
+#endif
+    }
     void start(const QString& exe, const QStringList& links, const Options& opt);
     void stop();
     void probe();
@@ -57,6 +68,9 @@ private:
     QString androidProxySecret;
 #endif
 #ifndef Q_OS_ANDROID
+    CoreJob coreJob, validatorJob;
+    QString proxySecret;
+    int httpPort = 10809; // Windows session-specific HTTP inbound
     QProcess validator;
     QString validationFile;
     int validationIndex = 0;

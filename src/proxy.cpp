@@ -86,10 +86,10 @@ namespace
         check(InternetSetOptionW(nullptr, INTERNET_OPTION_SETTINGS_CHANGED, nullptr, 0));
         check(InternetSetOptionW(nullptr, INTERNET_OPTION_REFRESH, nullptr, 0));
     }
-    QJsonObject mcatProxy()
+    QJsonObject mcatProxy(int httpPort)
     {
         return {{"flags", int(PROXY_TYPE_DIRECT | PROXY_TYPE_PROXY)},
-                {"server", "http=127.0.0.1:10809;https=127.0.0.1:10809"},
+                {"server", QString("http=127.0.0.1:%1;https=127.0.0.1:%1").arg(httpPort)},
                 {"bypass", "<local>"},
                 {"pac", ""}};
     }
@@ -146,18 +146,6 @@ namespace
         for (const auto& path : pendingBackups())
             archive(path);
     }
-    void requireNoOtherCore()
-    {
-        // Do not touch backups belonging to an older instance still serving these ports.
-        for (int port : {10808, 10809, 11090})
-        {
-            QTcpSocket socket;
-            socket.connectToHost(QHostAddress::LocalHost, quint16(port));
-            if (socket.waitForConnected(100))
-                error("Локальный порт " + QString::number(port) +
-                      " занят. Сначала остановите другой VPN / Xray / MCAT.");
-        }
-    }
 } // namespace
 bool isAdmin() { return IsUserAnAdmin(); }
 
@@ -170,7 +158,7 @@ bool confirmCleanSystemProxy()
     case mcat::ProxyAction::Ready:
         return true;
     case mcat::ProxyAction::ArchiveStale:
-        requireNoOtherCore();
+        // Listener checks are performed only for this session's actual inbounds.
         // Current Windows settings are direct: old snapshots are not applied blindly.
         archivePending();
         return true;
@@ -199,7 +187,7 @@ bool confirmCleanSystemProxy()
     prompt.exec();
     if (prompt.clickedButton() != accept)
         return false;
-    requireNoOtherCore();
+    // Listener checks are performed only for this session's actual inbounds.
     // The modal dialog may have been open while another application changed settings.
     if (!sameProxy(query(), current))
         error("Настройки прокси изменились. Повторите проверку.");
@@ -207,7 +195,11 @@ bool confirmCleanSystemProxy()
     writeJson(saved, current); // Persist before making changes; retain even on failure.
     auto direct = current;
     direct["flags"] = int(PROXY_TYPE_DIRECT);
-    // Leave the stored address, bypass and PAC URL intact but disable their use.
+    // Explicit permanent disable: retain the original only in the archive,
+    // not in active WinINet fields. This never changes group policy/WinHTTP.
+    direct["server"] = QString{};
+    direct["bypass"] = QString{};
+    direct["pac"] = QString{};
     apply(direct);
     if (mcat::proxyConfigured(flags(query())))
         error("Windows не отключила прокси. Проверьте системные политики.");
@@ -219,8 +211,10 @@ void requireCleanSystemProxy()
     if (mcat::proxyConfigured(flags(query())) || !pendingBackups().isEmpty())
         error("Обнаружены настройки или резервная копия прокси. Повторите подключение для проверки.");
 }
-void enableProxy(const QString& backup)
+void enableProxy(const QString& backup, int httpPort)
 {
+    if (httpPort < 1 || httpPort > 65535)
+        error("Invalid MCAT HTTP port");
     requireCleanSystemProxy();
     const auto original = query();
     if (mcat::proxyConfigured(flags(original)))
@@ -228,8 +222,8 @@ void enableProxy(const QString& backup)
     writeJson(backup, original);
     try
     {
-        apply(mcatProxy());
-        if (!sameEffectiveProxy(query(), mcatProxy()))
+        apply(mcatProxy(httpPort));
+        if (!sameEffectiveProxy(query(), mcatProxy(httpPort)))
             error("Не удалось подтвердить системный прокси MCAT");
     }
     catch (...)
@@ -238,8 +232,8 @@ void enableProxy(const QString& backup)
         // Roll back only our own settings; retain the backup if rollback cannot be verified.
         try
         {
-            if (sameEffectiveProxy(query(), mcatProxy()))
-                restoreProxy(backup);
+            if (sameEffectiveProxy(query(), mcatProxy(httpPort)))
+                restoreProxy(backup, httpPort);
         }
         catch (...)
         {
@@ -247,7 +241,7 @@ void enableProxy(const QString& backup)
         throw;
     }
 }
-void restoreProxy(const QString& backup)
+void restoreProxy(const QString& backup, int httpPort)
 {
     if (!QFile::exists(backup))
         return;
@@ -256,7 +250,7 @@ void restoreProxy(const QString& backup)
         !original.value("bypass").isString() || !original.value("pac").isString())
         error("Повреждена резервная копия прокси");
     const auto current = query();
-    if (!sameEffectiveProxy(current, mcatProxy()))
+    if (!sameEffectiveProxy(current, mcatProxy(httpPort)))
     {
         // A user or another app changed the proxy. Preserve that change and archive our snapshot.
         archive(backup);
@@ -270,8 +264,8 @@ void restoreProxy(const QString& backup)
 }
 #else
 bool isAdmin() { return false; }
-void enableProxy(const QString&) { throw std::runtime_error("Windows only"); }
-void restoreProxy(const QString&) {}
+void enableProxy(const QString&, int) { throw std::runtime_error("Windows only"); }
+void restoreProxy(const QString&, int) {}
 bool confirmCleanSystemProxy() { return true; }
 void requireCleanSystemProxy() {}
 #endif

@@ -16,7 +16,7 @@ ScrollView {
                 Label { text:"Режим подключения"; font.bold:true }
                 Small { ui:page.ui; visible:mcat.android; text:"Android VPN · TUN" }
                 ComboBox { visible:!mcat.android; Layout.fillWidth:true; model:["TUN","Системный прокси","Локальный прокси"]; currentIndex:mcat.mode==="tun"?0:mcat.mode==="system"?1:2; enabled:!mcat.busy; onActivated:function(index){mcat.mode=["tun","system","local"][index]} }
-                ActionButton { ui:page.ui; text:mcat.busy?"Проверить подключение":mcat.checkingEndpoints?"Проверяем серверы…":"Проверить серверы (TCP)"; Layout.fillWidth:true; enabled:mcat.busy || (!mcat.checkingEndpoints && mcat.profiles.length>0); onClicked:{ if(mcat.busy) mcat.probe(); else mcat.checkEndpoints() } }
+                ActionButton { ui:page.ui; text:mcat.busy?"Проверить подключение":mcat.checkingEndpoints?"Проверяем серверы…":"Проверить серверы напрямую (TCP)"; Layout.fillWidth:true; enabled:mcat.busy || (!mcat.checkingEndpoints && mcat.profiles.length>0); onClicked:{ if(mcat.busy) mcat.probe(); else mcat.checkEndpoints() } }
                 ActionButton { ui:page.ui; text:mcat.checkingRoutes?"Отменить HTTPS-проверку":"HTTPS-проверка до подключения"; Layout.fillWidth:true; enabled:!mcat.busy && mcat.profiles.length>0; onClicked:{ if(mcat.checkingRoutes) mcat.cancelRouteChecks(); else mcat.checkRoutes(mcat.selected-1) } }
             }
         }

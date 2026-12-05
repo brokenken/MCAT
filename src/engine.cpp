@@ -1,5 +1,7 @@
 #include "engine.h"
 #include "proxy.h"
+#include "runtimepolicy.h"
+#include "windowssecurity.h"
 #include <QNetworkProxy>
 #include <QNetworkReply>
 #include <QTcpSocket>
@@ -25,7 +27,7 @@ Engine::Engine(QObject* p) : QObject(p)
 {
     configFile = dataPath() + "/generated-xray-v3.json";
     backup = dataPath() + "/proxy-v3-backup.json";
-    logFile = dataPath() + "/xray-v3.log";
+    removeLegacyCoreConfigs();
     proxied.setProxy(QNetworkProxy(QNetworkProxy::HttpProxy, "127.0.0.1", 10809));
     local.setProxy(QNetworkProxy(QNetworkProxy::NoProxy));
     proc.setProcessChannelMode(QProcess::MergedChannels);
@@ -87,7 +89,8 @@ Engine::Engine(QObject* p) : QObject(p)
                     fail(proc.errorString());
             });
     connect(&timer, &QTimer::timeout, this, &Engine::tick);
-    if (!QCoreApplication::arguments().contains("--qml-smoke-test")) timer.start(1000);
+    if (!QCoreApplication::arguments().contains("--qml-smoke-test"))
+        timer.start(1000);
 }
 Engine::~Engine()
 {
@@ -107,12 +110,8 @@ void Engine::set(State s, const QString& text)
     emit status(text);
     emit changed();
 }
-static bool portOpen(int port)
-{
-    QTcpSocket s;
-    s.connectToHost(QHostAddress::LocalHost, port);
-    return s.waitForConnected(100);
-}
+// Port allocation is provided by runtimepolicy; the actual listener PID
+// is verified before using the selected port.
 void Engine::start(const QString& x, const QStringList& ls, const Options& o)
 {
     if (busy())
@@ -120,12 +119,19 @@ void Engine::start(const QString& x, const QStringList& ls, const Options& o)
     try
     {
         requireCleanSystemProxy();
+        proxyOwned = false;
         QFileInfo f(x);
         if (!f.isFile() || f.fileName().compare("xray.exe", Qt::CaseInsensitive) != 0)
         {
             set(Idle, "Проверьте путь к xray.exe в настройках: " + f.absoluteFilePath());
             return;
         }
+        if (!trustedBundledCore(x))
+            throw std::runtime_error("Bundled Xray/Wintun/assets failed integrity verification");
+        if ((o.mode == "tun" || isAdmin()) && !protectedInstallLocation())
+            throw std::runtime_error("TUN/elevated mode requires MCAT installed in Program Files\\MCAT");
+        if (o.mode == "tun" && o.strict && (o.splitMode != SplitMode::Off || o.autoRuSplit))
+            throw std::runtime_error("Strict TUN: disable split tunneling and direct domain routing first");
         if (o.mode == "tun")
         {
             const QString wintun = f.absolutePath() + "/wintun.dll";
@@ -179,9 +185,23 @@ void Engine::start(const QString& x, const QStringList& ls, const Options& o)
         }
         if (ls.isEmpty() || ls.size() > 30 || o.manual < -1 || o.manual >= ls.size())
             throw std::runtime_error("Invalid profile selection");
-        for (int p : {10808, 10809, 11090})
-            if (portOpen(p))
-                throw std::runtime_error("Local port already occupied; stop other VPN / MCAT");
+        httpPort = availableLoopbackPort(10809);
+        if (o.mode == "local")
+        {
+            if (!availableLoopbackPort(10808))
+                throw std::runtime_error(
+                    "Local Proxy: SOCKS port 10808 is occupied; stop its owner or select TUN/System Proxy");
+            if (!httpPort)
+                throw std::runtime_error(
+                    "Local Proxy: HTTP port 10809 is occupied; stop its owner or select TUN/System Proxy");
+        }
+        else if (!httpPort)
+        {
+            httpPort = availableLoopbackPort(0);
+            if (!httpPort)
+                throw std::runtime_error("No free loopback HTTP port");
+            emit log(QString("Порт 10809 занят · MCAT использует свободный порт %1").arg(httpPort));
+        }
         startupClock.start();
         stopError.clear();
         exe = f.absoluteFilePath();
@@ -190,19 +210,19 @@ void Engine::start(const QString& x, const QStringList& ls, const Options& o)
         opt.excludedRoutes.clear();
         ++generation;
         resetRequests();
+        proxySecret = newProxySecret();
+        proxied.setProxy(opt.mode == "system" ? QNetworkProxy(QNetworkProxy::HttpProxy, "127.0.0.1", quint16(httpPort))
+                                              : QNetworkProxy(QNetworkProxy::HttpProxy, "127.0.0.1", quint16(httpPort),
+                                                              "mcat", proxySecret));
+        if (opt.mode == "system")
+            emit log("Compatibility mode: system HTTP proxy is accessible to local apps; use TUN for isolation.");
         tail.clear();
         pendingLog.clear();
         emit ip("—");
         if (o.manual >= 0)
         {
             const auto profile = parseProfile(ls.at(o.manual));
-            emit log(QString("Маршрут: %1 | %2 | %3:%4 | %5")
-                         .arg(profile.name, profile.network, profile.address)
-                         .arg(profile.port)
-                         .arg(profile.security == "reality"
-                                  ? QString("REALITY | SNI %1 | Flow %2")
-                                        .arg(profile.sni, profile.flow.isEmpty() ? QString("none") : profile.flow)
-                                  : QString("TLS | ALPN %1").arg(profile.alpn.join(','))));
+            emit log(QString("Маршрут %1 | %2").arg(o.manual + 1).arg(profile.network));
             startCore();
         }
         else
@@ -235,13 +255,16 @@ void Engine::validateNextProfile()
         startCore();
         return;
     }
+    QJsonObject config;
     try
     {
+        if (!trustedBundledCore(exe))
+            throw std::runtime_error("Core integrity check failed");
         Options candidate = opt;
         candidate.mode = "local";
         candidate.manual = validationIndex;
         candidate.excludedRoutes.clear();
-        writeJson(validationFile, makeConfig(links, candidate));
+        config = windowsRuntimeConfig(makeConfig(links, candidate), candidate, proxySecret, httpPort);
     }
     catch (const std::exception& error)
     {
@@ -261,21 +284,23 @@ void Engine::validateNextProfile()
     validationTimedOut = false;
     validator.setProgram(exe);
     validator.setWorkingDirectory(QFileInfo(exe).absolutePath());
-    validator.setArguments({"run", "-test", "-c", validationFile});
     deadline.start();
-    validator.start();
+    if (!startCoreJson(validator, validatorJob, config, true) && st == Checking)
+        fail("Cannot start isolated Xray validation process");
 }
 void Engine::startCore()
 {
     try
     {
-        writeJson(configFile, makeConfig(links, opt));
+        if (!trustedBundledCore(exe))
+            throw std::runtime_error("Core integrity check failed");
+        const auto config = windowsRuntimeConfig(makeConfig(links, opt), opt, proxySecret, httpPort);
         proc.setProgram(exe);
         proc.setWorkingDirectory(QFileInfo(exe).absolutePath());
-        proc.setArguments({"run", "-c", configFile});
         set(Starting, "Запуск Xray / TUN…");
         deadline.start();
-        proc.start();
+        if (!startCoreJson(proc, coreJob, config) && st != Idle && st != Stopping)
+            fail("Cannot start isolated Xray process");
     }
     catch (const std::exception& error)
     {
@@ -297,14 +322,14 @@ void Engine::drain()
     }
     if (raw.isEmpty())
         return;
-    const auto safe = redactDiagnosticText(QString::fromUtf8(raw));
+    auto safe = redactDiagnosticText(QString::fromUtf8(raw));
+    if (!proxySecret.isEmpty())
+        safe.replace(proxySecret, "[session credential]");
     const auto b = safe.toUtf8();
     tail += b;
     if (tail.size() > 16000)
         tail = tail.right(16000);
-    QFile f(logFile);
-    if (f.open(QIODevice::Append))
-        f.write(b);
+    // Do not persist destination-bearing native logs. The journal is in memory only.
     emit log(safe);
 }
 void Engine::restore()
@@ -313,7 +338,7 @@ void Engine::restore()
     {
         try
         {
-            restoreProxy(backup);
+            restoreProxy(backup, httpPort);
             proxyOwned = false;
         }
         catch (const std::exception& e)
@@ -332,7 +357,7 @@ void Engine::resetRequests()
         for (auto* reply : replies)
             if (reply->isRunning())
                 reply->abort();
-        manager->clearConnectionCache();
+        manager->clearAccessCache();
     }
     probeBusy = metricsBusy = diagnosticBusy = exitIpPending = false;
     lastProbeMs = -1;
@@ -345,6 +370,9 @@ void Engine::finish()
     resetRequests();
     QFile::remove(configFile);
     QFile::remove(validationFile);
+    proxySecret.clear();
+    links.clear();
+    proxied.setProxy(QNetworkProxy(QNetworkProxy::HttpProxy, "127.0.0.1", 10809));
     emit ip("—");
     set(Idle, stopError.isEmpty() ? QString("Отключено") : "Ошибка: " + stopError.left(300));
 }
@@ -397,7 +425,7 @@ void Engine::tick()
     }
     if (st == Starting)
     {
-        if (proc.state() == QProcess::Running && portOpen(10809))
+        if (ownedLoopbackListener(proc, httpPort) && (opt.mode != "local" || ownedLoopbackListener(proc, 10808)))
         {
             emit log(QString("Локальный прокси готов через %1 мс").arg(startupClock.elapsed()));
             set(Degraded, "Проверка маршрута…");
@@ -409,35 +437,24 @@ void Engine::tick()
     }
     if (st != Online && st != Degraded)
         return;
+    if (!ownedLoopbackListener(proc, httpPort))
+    {
+        fail("MCAT HTTP listener lost or replaced; stopping VPN");
+        return;
+    }
     if (ticks % 10 == 0)
         probe();
-    if (ticks % 2 || metricsBusy)
-        return;
-    metricsBusy = true;
-    int g = generation;
-    QNetworkRequest req(QUrl("http://127.0.0.1:11090/debug/vars"));
-    req.setTransferTimeout(2500);
-    auto r = local.get(req);
-    connect(r, &QNetworkReply::finished, this,
-            [this, r, g]
-            {
-                if (g == generation)
-                {
-                    metricsBusy = false;
-                    if (r->error() == QNetworkReply::NoError)
-                    {
-                        auto d = QJsonDocument::fromJson(r->readAll());
-                        if (d.isObject())
-                            emit metrics(d.object());
-                    }
-                }
-                r->deleteLater();
-            });
+    // No unauthenticated metrics HTTP listener. Private stats IPC is pending.
 }
 void Engine::diagnostics()
 {
     if (diagnosticBusy || (st != Online && st != Degraded))
         return;
+    if (!ownedLoopbackListener(proc, httpPort))
+    {
+        fail("MCAT HTTP listener ownership changed");
+        return;
+    }
     diagnosticBusy = true;
     int g = generation;
     QNetworkRequest req(QUrl("https://speed.cloudflare.com/__down?bytes=1000000"));
@@ -463,6 +480,11 @@ void Engine::diagnostics()
                 }
                 QString down = QString("Download: %1 bytes / %2 ms").arg(n).arg(t->elapsed());
                 r->deleteLater();
+                if (!ownedLoopbackListener(proc, httpPort))
+                {
+                    fail("MCAT HTTP listener ownership changed");
+                    return;
+                }
                 QNetworkRequest u(QUrl("https://speed.cloudflare.com/__up"));
                 u.setTransferTimeout(30000);
                 u.setHeader(QNetworkRequest::ContentTypeHeader, "application/octet-stream");

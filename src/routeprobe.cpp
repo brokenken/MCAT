@@ -17,7 +17,9 @@
 #include <QProcess>
 #include <QTcpServer>
 #include <QTcpSocket>
-#include <QTemporaryFile>
+#include "runtimepolicy.h"
+#include "windowssecurity.h"
+#include "proxy.h"
 #include <QTimer>
 #ifdef Q_OS_WIN
 #ifndef NOMINMAX
@@ -35,31 +37,28 @@ RouteProbe::RouteProbe(QString exe, QStringList links) : executable(std::move(ex
 static QString measure(const QString& exe, const QString& link)
 {
     auto* thread = QThread::currentThread();
-    if (!QFileInfo(exe).isFile())
-        return QStringLiteral("Нет Xray");
+    if (!trustedBundledCore(exe) || (isAdmin() && !protectedInstallLocation()))
+        return QStringLiteral("Xray integrity/location check failed");
     // Ask the OS for a free loopback port. A bind race is treated as an error,
     // never fall back to a normal/direct network request.
     QTcpServer reservation;
+    reservation.setProxy(QNetworkProxy(QNetworkProxy::NoProxy));
     if (!reservation.listen(QHostAddress::LocalHost, 0))
         return QStringLiteral("Нет свободного порта");
     const auto port = reservation.serverPort();
-    QTemporaryFile config(dataPath() + "/probe-XXXXXX.json");
-    const auto contents = QJsonDocument(makeProbeConfig(link, port)).toJson(QJsonDocument::Compact);
-    if (!config.open() || config.write(contents) != contents.size() || !config.flush())
-        return QStringLiteral("Ошибка конфигурации");
-    config.close();
+    const auto secret = newProxySecret();
+    const auto config = authenticatedProbeConfig(link, port, secret);
+    CoreJob job;
     QProcess core;
     core.setProgram(QFileInfo(exe).absoluteFilePath());
     core.setWorkingDirectory(QFileInfo(exe).absolutePath());
-    core.setArguments({"run", "-c", config.fileName()});
     core.setStandardOutputFile(QProcess::nullDevice());
     core.setStandardErrorFile(QProcess::nullDevice());
 #ifdef Q_OS_WIN
     core.setCreateProcessArgumentsModifier([](QProcess::CreateProcessArguments* a) { a->flags |= CREATE_NO_WINDOW; });
 #endif
     reservation.close();
-    core.start();
-    if (!core.waitForStarted(2000))
+    if (!startCoreJson(core, job, config))
         return QStringLiteral("Ошибка запуска Xray");
     const auto stop = [&core]
     {
@@ -76,10 +75,7 @@ static QString measure(const QString& exe, const QString& link)
     {
         if (core.waitForFinished(50))
             break;
-        QTcpSocket socket;
-        socket.setProxy(QNetworkProxy(QNetworkProxy::NoProxy));
-        socket.connectToHost(QHostAddress::LocalHost, port);
-        if (socket.waitForConnected(100))
+        if (ownedLoopbackListener(core, port))
         {
             ready = true;
             break;
@@ -91,7 +87,7 @@ static QString measure(const QString& exe, const QString& link)
         return thread->isInterruptionRequested() ? QStringLiteral("Отменено") : QStringLiteral("Ошибка запуска Xray");
     }
     QNetworkAccessManager manager;
-    manager.setProxy(QNetworkProxy(QNetworkProxy::HttpProxy, "127.0.0.1", port));
+    manager.setProxy(QNetworkProxy(QNetworkProxy::HttpProxy, "127.0.0.1", port, "mcat", secret));
     QNetworkRequest request{QUrl(probeUrl)};
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
     request.setTransferTimeout(10000);

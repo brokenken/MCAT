@@ -13,11 +13,13 @@ jobs:
       MCAT_UPDATE_MODULUS: ${{ vars.MCAT_UPDATE_MODULUS }}
     runs-on: windows-2022
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: '24'
-      - uses: actions/setup-java@v5
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
         if: inputs.tests_only
         with:
           distribution: temurin
@@ -31,7 +33,7 @@ jobs:
           $jar = Join-Path $HOME '.m2/repository/org/json/json/20250517/json-20250517.jar'
           if (!(Test-Path $jar)) { throw 'JSON test dependency missing' }
           New-Item -ItemType Directory -Force build/android-security-tests | Out-Null
-          javac -encoding UTF-8 -cp $jar -d build/android-security-tests android/src/org/mcat/vpn/McatUidPolicy.java android/src/org/mcat/vpn/McatCoreConfig.java android/src/org/mcat/vpn/McatProxyProbe.java tests/android/McatUidPolicyTest.java tests/android/McatCoreConfigTest.java tests/android/McatProxyProbeTest.java
+          javac -encoding UTF-8 -cp $jar -d build/android-security-tests android/src/org/mcat/vpn/McatUidPolicy.java android/src/org/mcat/vpn/McatCoreConfig.java android/src/org/mcat/vpn/McatProxyProbe.java tests/android/McatUidPolicyTest.java tests/android/McatCoreConfigTest.java tests/android/McatProxyProbeTest.java android/src/org/mcat/vpn/McatUpdatePolicy.java tests/android/McatUpdatePolicyTest.java android/src/org/mcat/vpn/McatTrafficRate.java tests/android/McatTrafficRateTest.java
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Run Android security unit tests
         if: inputs.tests_only
@@ -44,6 +46,10 @@ jobs:
           java -cp $classpath org.mcat.vpn.McatCoreConfigTest
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           java -cp $classpath org.mcat.vpn.McatProxyProbeTest
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          java -cp $classpath org.mcat.vpn.McatUpdatePolicyTest
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          java -cp $classpath org.mcat.vpn.McatTrafficRateTest
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Prepare vcpkg
         shell: pwsh
@@ -62,7 +68,7 @@ jobs:
           "VCPKG_BINARY_SOURCES=clear;files,$cache,readwrite" >> $env:GITHUB_ENV
       - name: Restore vcpkg binaries
         id: vcpkg-cache
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: ${{ runner.temp }}/mcat-vcpkg-binaries
           key: mcat-vcpkg-v1-windows-2022-x64-windows-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'vcpkg-ports/**', 'CMakePresets.json') }}
@@ -75,7 +81,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Save vcpkg binaries
         if: steps.vcpkg-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v5
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: ${{ runner.temp }}/mcat-vcpkg-binaries
           key: ${{ steps.vcpkg-cache.outputs.cache-primary-key }}
@@ -83,25 +89,27 @@ jobs:
         if: inputs.tests_only
         shell: pwsh
         run: |
-          cmake --build --preset windows-vcpkg --target config_test proxy_policy_test recovery_policy_test profile_vault_test MCAT
+          cmake --build --preset windows-vcpkg --target config_test proxy_policy_test recovery_policy_test profile_vault_test runtime_policy_test MCAT
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Run Windows CTest (including both QML shells)
         if: inputs.tests_only
         shell: pwsh
         run: |
-          $offscreen = 'build/windows-vcpkg/runtime/Release/plugins/platforms/qoffscreen.dll'
-          if (!(Test-Path $offscreen)) { throw "Offscreen Qt platform plugin missing: $offscreen" }
+          $platformDir = 'build/windows-vcpkg/runtime/Release/plugins/platforms'
+          Get-ChildItem -LiteralPath $platformDir -Filter '*.dll' | Select-Object Name, Length | Format-Table -AutoSize
+          $windowsPlugin = Join-Path $platformDir 'qwindows.dll'
+          if (!(Test-Path -LiteralPath $windowsPlugin -PathType Leaf)) { throw "Windows Qt platform plugin missing: $windowsPlugin" }
           $raw = ctest --preset windows-vcpkg --show-only=json-v1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $plan = ($raw -join "`n") | ConvertFrom-Json
-          foreach ($name in @('config_test','proxy_policy_test','recovery_policy_test','profile_vault_test','qml_smoke_test','qml_mobile_shell_test','connection_quality_test','speed_history_test')) {
+          foreach ($name in @('config_test','runtime_policy_test','proxy_policy_test','recovery_policy_test','profile_vault_test','qml_smoke_test','qml_mobile_shell_test','connection_quality_test','speed_history_test')) {
             if ($plan.tests.name -notcontains $name) { throw "Required test missing: $name" }
           }
           ctest --preset windows-vcpkg --output-on-failure --verbose --no-tests=error
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Upload CTest logs
         if: always() && inputs.tests_only
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: MCAT-CTest-logs
           path: build/windows-vcpkg/Testing/Temporary/
@@ -133,13 +141,13 @@ jobs:
           }
           & "${env:ProgramFiles(x86)}/Inno Setup 6/ISCC.exe" "/DReleaseVersion=$version" packaging/windows.iss
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         if: ${{ !inputs.tests_only && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) }}
         with:
           name: MCAT-Setup
           path: release/MCAT-Windows-x64-Setup.exe
           if-no-files-found: error
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         if: ${{ !inputs.tests_only }}
         with:
           name: MCAT-Windows
