@@ -34,15 +34,6 @@ The labels in parentheses are what you will see in the Russian-language UI.
 3. Return to the home screen and press the power button. On Android, approve the VPN prompt. On Windows in TUN mode, approve the administrator prompt if shown.
 4. Wait for **Connected** (`Подключено`). If the connection is not confirmed, check your profile, then open **Routing → Connection diagnostics** (`Маршрутизация → Диагностика соединения`) or the log. A successful HTTPS check for one route does not establish that all device traffic goes through the VPN.
 
-**Privacy:** Services routed outside the VPN see your regular IP address. This includes traffic sent directly by the **Route Russian services directly** option (`Российские сервисы напрямую`). Auto-reconnect and the optional WFP protection active during a Windows TUN session do not replace a system-wide kill switch. Android Always-on/Lockdown support is experimental (disable split and direct routes for Lockdown). An independent Windows kill switch is not implemented. Android notifications use private native counters; the old metrics HTTP listener is disabled on both platforms. Do not share VLESS links, subscription URLs, keys, or logs containing sensitive information.
-
-### Connection modes and proxy recovery (4.6.1 candidate)
-
-- If Windows has manual proxy, PAC or WPAD settings enabled, MCAT asks before disabling them persistently. Accepted settings are archived, not automatically restored on disconnect. MCAT does not terminate third-party processes or change WinHTTP/group policy.
-- TUN and System Proxy can select a free loopback HTTP port if 10809 is occupied; unused SOCKS and metrics ports are ignored. Local Proxy requires HTTP 10809 and SOCKS5 TCP 10808, with username `mcat` and a fresh session password shown on demand in Settings. System Proxy remains unauthenticated for compatibility.
-- Android 13+: allow notifications to see live Download/Upload rates and the Disconnect action. With system Always-on enabled, Android may restart the VPN after disconnecting.
-- The security candidate requires Windows/Android integration testing before release. See `docs/SECURITY_TEST_MATRIX.md`.
-
 ## Technology and project layout
 
 | Area | Stack |

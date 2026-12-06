@@ -5,7 +5,50 @@ on:
 permissions:
   contents: read
 jobs:
+  select:
+    name: Select previously verified builds
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      reuse: ${{ steps.stage.outputs.ready == 'true' && steps.save.outcome == 'success' }}
+      stage_name: ${{ steps.stage.outputs.stage_name }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Check release tag version
+        run: |
+          set -euo pipefail
+          version=$(sed -nE 's/^[[:space:]]*project\(MCAT[[:space:]]+VERSION[[:space:]]+([0-9]+\.[0-9]+\.[0-9]+)[[:space:]]+LANGUAGES.*/\1/p' CMakeLists.txt)
+          if [[ -z "$version" || "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo '::error::Release tag must match the MCAT version in CMakeLists.txt.'
+            exit 1
+          fi
+      - name: Download and verify matching CI artifacts
+        id: stage
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MCAT_UPDATE_MODULUS: ${{ vars.MCAT_UPDATE_MODULUS }}
+          APK_KEYSTORE_B64: ${{ secrets.MCAT_ANDROID_KEYSTORE_B64 }}
+          APK_STORE_PASS: ${{ secrets.MCAT_ANDROID_STORE_PASSWORD }}
+          APK_KEY_ALIAS: ${{ secrets.MCAT_ANDROID_KEY_ALIAS }}
+        run: bash packaging/stage-ci-release.sh
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        id: save
+        if: steps.stage.outputs.ready == 'true'
+        continue-on-error: true
+        with:
+          name: ${{ steps.stage.outputs.stage_name }}
+          path: release-stage/
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
   security:
+    needs: select
+    if: needs.select.outputs.reuse != 'true'
     name: CodeQL source scan
     permissions:
       contents: read
@@ -13,6 +56,8 @@ jobs:
       actions: read
     uses: ./.github/workflows/security.yml
   tests:
+    needs: select
+    if: needs.select.outputs.reuse != 'true'
     name: Required Windows + Android security tests
     uses: ./.github/workflows/windows.yml
     with:
@@ -32,7 +77,11 @@ jobs:
       MCAT_ANDROID_KEY_ALIAS: ${{ secrets.MCAT_ANDROID_KEY_ALIAS }}
   publish:
     name: Publish GitHub release
-    needs: [windows, android]
+    needs: [select, windows, android]
+    if: >-
+      ${{ !cancelled() && needs.select.result == 'success' &&
+          (needs.select.outputs.reuse == 'true' ||
+           (needs.windows.result == 'success' && needs.android.result == 'success')) }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -41,17 +90,25 @@ jobs:
         with:
           persist-credentials: false
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        if: needs.select.outputs.reuse == 'true'
+        with:
+          name: ${{ needs.select.outputs.stage_name }}
+          path: release-input
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        if: needs.select.outputs.reuse != 'true'
         with:
           name: MCAT-Windows
-          path: package/MCAT
+          path: release-input/package/MCAT
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        if: needs.select.outputs.reuse != 'true'
         with:
           name: MCAT-Setup
-          path: assets
+          path: release-input/assets
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        if: needs.select.outputs.reuse != 'true'
         with:
           name: MCAT-Signed-APK
-          path: assets
+          path: release-input/assets
       - name: Sign and publish release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -59,17 +116,35 @@ jobs:
           MCAT_UPDATE_MODULUS: ${{ vars.MCAT_UPDATE_MODULUS }}
         run: |
           set -euo pipefail
-          test -f package/MCAT/bin/MCAT.exe
-          test -s assets/MCAT-Windows-x64-Setup.exe
-          test -s assets/MCAT-Android-arm64.apk
-          (cd package && zip -qr "../assets/MCAT-Windows-x64.zip" MCAT)
+          test -f release-input/package/MCAT/bin/MCAT.exe
+          test -s release-input/assets/MCAT-Windows-x64-Setup.exe
+          test -s release-input/assets/MCAT-Android-arm64.apk
+          (cd release-input/package && zip -qr "../assets/MCAT-Windows-x64.zip" MCAT)
           umask 077
           key=$(mktemp)
           trap 'rm -f "$key"' EXIT
           printf '%s\n' "$SIGNING_KEY" > "$key"
-          for package in assets/MCAT-Windows-x64-Setup.exe assets/MCAT-Android-arm64.apk assets/MCAT-Windows-x64.zip; do
+          assets=(
+            release-input/assets/MCAT-Windows-x64-Setup.exe
+            release-input/assets/MCAT-Android-arm64.apk
+            release-input/assets/MCAT-Windows-x64.zip
+          )
+          for package in "${assets[@]}"; do
             bash packaging/sign-release.sh "$GITHUB_REF_NAME" "$package" "$key"
           done > signature.txt
+          # Refuse to publish if the tag was moved after this workflow was queued.
+          ref=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$GITHUB_REF_NAME")
+          type=$(jq -er '.object.type' <<< "$ref")
+          tagged=$(jq -er '.object.sha' <<< "$ref")
+          if [[ "$type" == tag ]]; then
+            annotated=$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$tagged")
+            type=$(jq -er '.object.type' <<< "$annotated")
+            tagged=$(jq -er '.object.sha' <<< "$annotated")
+          fi
+          if [[ "$type" != commit || "$tagged" != "$(git rev-parse --verify 'HEAD^{commit}')" ]]; then
+            echo '::error::Release tag no longer points at the verified build commit.'
+            exit 1
+          fi
           latest=()
           if [[ "$GITHUB_REF_NAME" == v4.6.1 ]]; then latest=(--latest); fi
-          gh release create "$GITHUB_REF_NAME" assets/* --verify-tag --generate-notes --notes-file signature.txt "${latest[@]}"
+          gh release create "$GITHUB_REF_NAME" "${assets[@]}" --verify-tag --generate-notes --notes-file signature.txt "${latest[@]}"

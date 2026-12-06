@@ -102,6 +102,7 @@ jobs:
           cmake --build --preset android-vcpkg
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Sign release APK
+        id: sign-apk
         shell: pwsh
         env:
           KEYSTORE: ${{ secrets.MCAT_ANDROID_KEYSTORE_B64 }}
@@ -129,11 +130,38 @@ jobs:
             )
             & $java @signArgs
             if ($LASTEXITCODE -ne 0) { throw "APK signing failed: $LASTEXITCODE" }
-            & $java -jar $signer verify --verbose $output
+            $verification = @(& $java -jar $signer verify --verbose --print-certs $output 2>&1)
             if ($LASTEXITCODE -ne 0) { throw "APK verification failed: $LASTEXITCODE" }
+            Write-Output 'APK signature verified.'
+            if ($env:GITHUB_EVENT_NAME -eq 'push' -and $env:GITHUB_REF -eq 'refs/heads/main') {
+              $certs = @($verification | ForEach-Object {
+                if ([string]$_ -match '^Signer #[0-9]+ certificate SHA-256 digest: ([0-9a-fA-F]{64})\s*$') {
+                  $Matches[1].ToLowerInvariant()
+                }
+              })
+              if ($certs.Count -eq 1) {
+                $commit = git rev-parse HEAD
+                if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+                @{
+                  schema = 1
+                  commit = $commit
+                  signerSha256 = $certs[0]
+                  apkSha256 = (Get-FileHash -LiteralPath $output -Algorithm SHA256).Hash.ToLowerInvariant()
+                } | ConvertTo-Json -Compress | Set-Content -LiteralPath android-build.json -Encoding utf8NoBOM
+                'ready=true' >> $env:GITHUB_OUTPUT
+              } else {
+                Write-Warning 'Could not identify one APK signing certificate; this build cannot be reused.'
+              }
+            }
           } finally { Remove-Item -LiteralPath $key -Force -ErrorAction SilentlyContinue }
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: MCAT-Signed-APK
           path: MCAT-Android-arm64.apk
+          if-no-files-found: error
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: steps.sign-apk.outputs.ready == 'true'
+        with:
+          name: MCAT-Android-Build-Info
+          path: android-build.json
           if-no-files-found: error

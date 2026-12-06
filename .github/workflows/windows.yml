@@ -153,3 +153,33 @@ jobs:
           name: MCAT-Windows
           path: dist/MCAT
           if-no-files-found: error
+      - name: Record Windows release build metadata
+        id: windows-build-info
+        if: ${{ !inputs.tests_only && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        shell: pwsh
+        run: |
+          $cache = 'build/windows-vcpkg/CMakeCache.txt'
+          $entry = @(Select-String -LiteralPath $cache -Pattern '^MCAT_UPDATE_MODULUS:STRING=([0-9a-fA-F]{768})$')
+          if ($entry.Count -ne 1) {
+            Write-Warning 'No release update modulus in the CMake cache; this build cannot be reused.'
+            exit 0
+          }
+          $modulus = $entry[0].Matches[0].Groups[1].Value.ToUpperInvariant()
+          $bytes = [Text.Encoding]::ASCII.GetBytes($modulus)
+          $fingerprint = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant()
+          $commit = git rev-parse HEAD
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          @{
+            schema = 1
+            commit = $commit
+            updateModulusSha256 = $fingerprint
+            exeSha256 = (Get-FileHash -LiteralPath 'dist/MCAT/bin/MCAT.exe' -Algorithm SHA256).Hash.ToLowerInvariant()
+            installerSha256 = (Get-FileHash -LiteralPath 'release/MCAT-Windows-x64-Setup.exe' -Algorithm SHA256).Hash.ToLowerInvariant()
+          } | ConvertTo-Json -Compress | Set-Content -LiteralPath windows-build.json -Encoding utf8NoBOM
+          'ready=true' >> $env:GITHUB_OUTPUT
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: steps.windows-build-info.outputs.ready == 'true'
+        with:
+          name: MCAT-Windows-Build-Info
+          path: windows-build.json
+          if-no-files-found: error
