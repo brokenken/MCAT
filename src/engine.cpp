@@ -110,6 +110,14 @@ void Engine::set(State s, const QString& text)
     emit status(text);
     emit changed();
 }
+QString Engine::releaseReconnectGuard()
+{
+    if (busy())
+        return {};
+    if (const auto error = guard.release())
+        return QString("Не удалось снять блокировку WFP (код 0x%1). Закройте MCAT.").arg(error, 0, 16);
+    return {};
+}
 // Port allocation is provided by runtimepolicy; the actual listener PID
 // is verified before using the selected port.
 void Engine::start(const QString& x, const QStringList& ls, const Options& o)
@@ -207,6 +215,12 @@ void Engine::start(const QString& x, const QStringList& ls, const Options& o)
         exe = f.absoluteFilePath();
         links = ls;
         opt = o;
+        if (opt.mode == "tun" && opt.strict && opt.reconnectGuard)
+        {
+            if (const auto error = guard.arm(QDir::toNativeSeparators(f.canonicalFilePath()).toStdWString()))
+                throw std::runtime_error(
+                    QString("Не удалось включить блокировку WFP (код 0x%1)").arg(error, 0, 16).toStdString());
+        }
         opt.excludedRoutes.clear();
         ++generation;
         resetRequests();
@@ -382,6 +396,9 @@ void Engine::stop()
         return;
     const int session = ++generation;
     set(Stopping, "Отключение…");
+    // Only the TUN permit is withdrawn. The baseline block survives core teardown and retries.
+    if (const auto error = guard.updateTunnel(false))
+        emit log(QString("Не удалось убрать разрешение для адаптера TUN (WFP 0x%1)").arg(error, 0, 16));
     resetRequests();
     restore();
     if (validator.state() != QProcess::NotRunning)
@@ -425,14 +442,22 @@ void Engine::tick()
     }
     if (st == Starting)
     {
-        if (ownedLoopbackListener(proc, httpPort) && (opt.mode != "local" || ownedLoopbackListener(proc, 10808)))
+        const bool listener =
+            ownedLoopbackListener(proc, httpPort) && (opt.mode != "local" || ownedLoopbackListener(proc, 10808));
+        if (const auto error = guard.updateTunnel(listener))
+        {
+            fail(QString("Не удалось обновить блокировку WFP (код 0x%1)").arg(error, 0, 16));
+            return;
+        }
+        if (listener && (!guard.active() || guard.tunnelAllowed()))
         {
             emit log(QString("Локальный прокси готов через %1 мс").arg(startupClock.elapsed()));
             set(Degraded, "Проверка маршрута…");
             probe();
         }
         else if (deadline.elapsed() > 30000)
-            fail("Xray HTTP port did not open. See log.");
+            fail(listener ? "Не удалось подтвердить адаптер MCAT-TUN для блокировки WFP"
+                          : "Xray HTTP port did not open. See log.");
         return;
     }
     if (st != Online && st != Degraded)
@@ -441,6 +466,19 @@ void Engine::tick()
     {
         fail("MCAT HTTP listener lost or replaced; stopping VPN");
         return;
+    }
+    if (guard.active())
+    {
+        if (const auto error = guard.updateTunnel(true))
+        {
+            fail(QString("Не удалось обновить блокировку WFP (код 0x%1)").arg(error, 0, 16));
+            return;
+        }
+        if (!guard.tunnelAllowed())
+        {
+            fail("Адаптер MCAT-TUN недоступен; трафик вне туннеля остаётся заблокирован");
+            return;
+        }
     }
     if (ticks % 10 == 0)
         probe();

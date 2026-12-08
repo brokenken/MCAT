@@ -109,6 +109,9 @@ Controller::Controller(QObject* p) : QObject(p)
             opt.mode = "tun";
         opt.mtu = qBound(1280, settings.value("mtu").toInt(1400), 9000);
         opt.strict = settings.value("strict_block").toBool();
+#ifndef Q_OS_ANDROID
+        opt.reconnectGuard = settings.value("strict_tun_reconnect_guard").toBool();
+#endif
         opt.blockQuic = settings.value("block_quic").toBool();
         opt.ipv4Dns = settings.value("ipv4_dns").toBool();
         opt.autoRuSplit = settings.value("auto_ru_split").toBool(false);
@@ -276,6 +279,9 @@ bool Controller::save()
         settings["mode"] = opt.mode;
         settings["mtu"] = opt.mtu;
         settings["strict_block"] = opt.strict;
+#ifndef Q_OS_ANDROID
+        settings["strict_tun_reconnect_guard"] = opt.reconnectGuard;
+#endif
         settings["block_quic"] = opt.blockQuic;
         settings["ipv4_dns"] = opt.ipv4Dns;
         settings["auto_ru_split"] = opt.autoRuSplit;
@@ -461,7 +467,14 @@ void Controller::engineChanged()
         if (usageDirty)
             save();
 #ifndef Q_OS_ANDROID
-        if (desiredConnection && coreWasReady && opt.autoReconnect)
+        if (releasingGuard)
+        {
+            releasingGuard = false;
+            const auto error = engine.releaseReconnectGuard();
+            if (!error.isEmpty())
+                message = error;
+        }
+        else if (desiredConnection && coreWasReady && opt.autoReconnect)
             scheduleReconnect();
         else
             desiredConnection = false;
@@ -485,7 +498,7 @@ void Controller::retryAfterDelay()
 {
     if (!desiredConnection)
         return;
-    if (networkDisconnected())
+    if (mcat::waitForNetworkSignal(networkDisconnected(), reconnectGuardActive()))
     {
         message = "Ожидание восстановления сети…";
         reconnectTimer.start(5000);
@@ -503,7 +516,8 @@ void Controller::scheduleReconnect()
     {
         desiredConnection = false;
         retrying = false;
-        message = "Переподключение остановлено · подключитесь вручную";
+        message = reconnectGuardActive() ? "Автоповторы исчерпаны. Трафик заблокирован · нажмите «Отключить»"
+                                         : "Переподключение остановлено · подключитесь вручную";
         emit changed();
         return;
     }
@@ -517,11 +531,20 @@ void Controller::stop()
     desiredConnection = false;
     retrying = false;
     reconnectTimer.stop();
+#ifndef Q_OS_ANDROID
+    releasingGuard = reconnectGuardActive();
+#endif
     if (engine.busy())
         engine.stop();
     else
     {
         message = "Отключено";
+#ifndef Q_OS_ANDROID
+        releasingGuard = false;
+        const auto error = engine.releaseReconnectGuard();
+        if (!error.isEmpty())
+            message = error;
+#endif
         emit changed();
     }
 }
@@ -905,6 +928,15 @@ void Controller::setStrict(bool v)
     if (!busy())
     {
         opt.strict = v;
+        save();
+        emit changed();
+    }
+}
+void Controller::setReconnectGuard(bool enabled)
+{
+    if (!android() && !busy() && opt.mode == "tun" && opt.strict)
+    {
+        opt.reconnectGuard = enabled;
         save();
         emit changed();
     }

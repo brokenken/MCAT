@@ -28,6 +28,8 @@ class Controller : public QObject
     Q_PROPERTY(int mtu READ mtu WRITE setMtu NOTIFY changed)
     Q_PROPERTY(bool blockQuic READ blockQuic WRITE setQuic NOTIFY changed)
     Q_PROPERTY(bool strict READ strict WRITE setStrict NOTIFY changed)
+    Q_PROPERTY(bool reconnectGuard READ reconnectGuard WRITE setReconnectGuard NOTIFY changed)
+    Q_PROPERTY(bool reconnectGuardActive READ reconnectGuardActive NOTIFY changed)
     Q_PROPERTY(bool ipv4Dns READ ipv4Dns WRITE setIpv4Dns NOTIFY changed)
     Q_PROPERTY(bool autoRuSplit READ autoRuSplit WRITE setAutoRuSplit NOTIFY changed)
     Q_PROPERTY(bool checkingEndpoints READ checkingEndpoints NOTIFY changed)
@@ -48,7 +50,7 @@ public:
     ~Controller();
     QString status() const { return message; }
     QString ip() const { return exitIp; }
-    bool busy() const { return engine.busy() || reconnectTimer.isActive(); }
+    bool busy() const { return engine.busy() || reconnectTimer.isActive() || reconnectGuardActive(); }
     bool online() const { return engine.state() == Engine::Online; }
     bool profileStorageLocked() const { return storageLocked; }
     QString healthDetails() const { return engine.healthDetails(); }
@@ -63,6 +65,8 @@ public:
     int mtu() const { return opt.mtu; }
     bool blockQuic() const { return opt.blockQuic; }
     bool strict() const { return opt.strict; }
+    bool reconnectGuard() const { return opt.reconnectGuard; }
+    bool reconnectGuardActive() const { return engine.reconnectGuardActive(); }
     bool ipv4Dns() const { return opt.ipv4Dns; }
     QString journal() const { return logs; }
     QString speedDown() const { return down; }
@@ -108,6 +112,7 @@ public:
     void setMtu(int);
     void setQuic(bool);
     void setStrict(bool);
+    void setReconnectGuard(bool enabled);
     void setIpv4Dns(bool);
 signals:
     void changed();
@@ -134,7 +139,7 @@ private:
     QString subscriptionUrl, subscriptionMessage;
     QStringList managedLinks;
     QTimer reconnectTimer;
-    bool desiredConnection = false, retrying = false;
+    bool desiredConnection = false, retrying = false, releasingGuard = false;
     int reconnectAttempts = 0, failedChecks = 0;
     bool storageLocked = false, usageDirty = false;
     QElapsedTimer stableOnlineClock, lastOnlineProbeClock, usageFlushClock;

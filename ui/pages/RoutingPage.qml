@@ -29,7 +29,9 @@ ScrollView {
                 Small {ui:page.ui; text:mcat.healthDetails; Layout.fillWidth:true}
                 Small {ui:page.ui; text:"Задержка HTTPS: "+(mcat.probeLatencyMs>=0?mcat.probeLatencyMs+" мс":"—"); Layout.fillWidth:true}
                 Small {ui:page.ui; text:"Выходной IP прокси: "+mcat.ip; Layout.fillWidth:true}
-                Small {ui:page.ui; text:"Проверка прокси не подтверждает отсутствие утечек DNS/IPv6. Kill Switch на уровне ОС пока не реализован."; Layout.fillWidth:true}
+                Small {ui:page.ui; text: mcat.reconnectGuardActive
+                    ? "Защита строгого TUN активна, пока работает MCAT. HTTPS-проверка не подтверждает отсутствие утечек DNS/IPv6."
+                    : "Проверка прокси не подтверждает отсутствие утечек DNS/IPv6. Постоянной блокировки вне сессии MCAT нет."; Layout.fillWidth:true}
                 ActionButton {ui:page.ui; text:"Повторить HTTPS-проверку"; enabled:mcat.busy; Layout.fillWidth:true; onClicked:mcat.probe()}
             }
         }

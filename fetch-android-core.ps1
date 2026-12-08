@@ -1,10 +1,18 @@
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
-$release = Invoke-RestMethod 'https://api.github.com/repos/2dust/AndroidLibXrayLite/releases/tags/v26.11.9'
-$asset = @($release.assets | Where-Object { $_.name -eq 'libv2ray.aar' })
-if ($asset.Count -ne 1) { throw 'Download libv2ray.aar manually from the official release.' }
-New-Item -ItemType Directory -Force android/libs | Out-Null
-Invoke-WebRequest $asset[0].browser_download_url -OutFile android/libs/libv2ray.aar
-$hash = (Get-FileHash android/libs/libv2ray.aar -Algorithm SHA256).Hash.ToLowerInvariant()
-if ($asset[0].digest -and $asset[0].digest -ne "sha256:$hash") { Remove-Item android/libs/libv2ray.aar; throw 'SHA256 mismatch' }
-Write-Host "SHA256: $hash"
+# Match the version and checksum in vcpkg-ports/mcat-android-core.
+$version = '26.12.2'
+$expectedSha512 = 'efc2796bcc28091388dd05769270f096bea3deb9ba1ee22b5d46382922f88e1c60b0cd0b50e4736b3c0edbfc80e52b6ac5db21ff835c4479df2ba2f21ac964f6'
+$url = "https://github.com/2dust/AndroidLibXrayLite/releases/download/v$version/libv2ray.aar"
+$destination = Join-Path $PSScriptRoot 'android/libs'
+New-Item -ItemType Directory -Force $destination | Out-Null
+$staged = Join-Path $destination ("libv2ray." + [Guid]::NewGuid().ToString('N') + '.tmp')
+try {
+    Invoke-WebRequest $url -OutFile $staged
+    $hash = (Get-FileHash -LiteralPath $staged -Algorithm SHA512).Hash.ToLowerInvariant()
+    if ($hash -cne $expectedSha512) { throw 'AndroidLibXrayLite SHA512 mismatch' }
+    Move-Item -LiteralPath $staged -Destination (Join-Path $destination 'libv2ray.aar') -Force
+    Write-Host "SHA512: $hash"
+} finally {
+    Remove-Item -LiteralPath $staged -Force -ErrorAction SilentlyContinue
+}

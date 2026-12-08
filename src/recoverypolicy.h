@@ -14,6 +14,11 @@ namespace mcat
         const int delay = 2 << attempt;
         return delay > 60 ? 60 : delay;
     }
+    // With filtering armed, NCSI cannot distinguish a lost link from a blocked direct probe.
+    inline constexpr bool waitForNetworkSignal(bool reportsDisconnected, bool guardActive)
+    {
+        return reportsDisconnected && !guardActive;
+    }
     inline constexpr bool resetRecoveryBudget(long long onlineMs) { return onlineMs >= stableOnlineMs; }
     inline constexpr bool retryAllowed(bool requested, bool enabled, bool previouslyReady, int attempts)
     {

@@ -24,5 +24,8 @@ int main()
     check(!mcat::retryAllowed(true, true, false, 0), "core never ready");
     check(mcat::retryAllowed(true, true, true, 5), "last attempt");
     check(!mcat::retryAllowed(true, true, true, 6), "exhausted");
+    check(mcat::waitForNetworkSignal(true, false), "unguarded retry waits for network");
+    check(!mcat::waitForNetworkSignal(true, true), "guard must not wait on blocked NCSI probes");
+    check(!mcat::waitForNetworkSignal(false, false), "retry without a disconnected indication");
     return failures ? 1 : 0;
 }

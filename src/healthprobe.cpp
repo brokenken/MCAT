@@ -1,4 +1,5 @@
 #include "engine.h"
+#ifndef Q_OS_ANDROID
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QHostAddress>
@@ -10,10 +11,6 @@
 
 void Engine::probe()
 {
-#ifdef Q_OS_ANDROID
-    if (!syncAndroidProxy())
-        return;
-#endif
     if (probeBusy || (st != Online && st != Degraded))
         return;
     probeBusy = true;
@@ -165,3 +162,5 @@ void Engine::refreshExitIp()
                 // A failed ancillary IP lookup must not invalidate a successful health check.
             });
 }
+
+#endif // !Q_OS_ANDROID

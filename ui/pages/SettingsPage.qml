@@ -88,6 +88,21 @@ ScrollView {
                 McatSwitch { ui: page.ui;visible: mcat.mode === "tun";text:"Блокировать QUIC (UDP 443)";checked:mcat.blockQuic;enabled:!mcat.busy;onToggled:mcat.blockQuic=checked;Layout.fillWidth:true}
                 McatSwitch { ui: page.ui;visible: mcat.mode === "tun";text:"DNS: только IPv4-ответы";checked:mcat.ipv4Dns;enabled:!mcat.busy;onToggled:mcat.ipv4Dns=checked;Layout.fillWidth:true}
                 McatSwitch { ui: page.ui;visible: !mcat.android && mcat.mode === "tun";text:"Строгий TUN: WFP + DoH, без split/UDP";checked:mcat.strict;enabled:!mcat.busy;onToggled:mcat.strict=checked;Layout.fillWidth:true}
+                McatSwitch {
+                    ui: page.ui
+                    visible: !mcat.android && mcat.mode === "tun" && mcat.strict
+                    text: "Блокировать трафик при переподключении"
+                    checked: mcat.reconnectGuard
+                    enabled: !mcat.busy
+                    onToggled: mcat.reconnectGuard = checked
+                    Layout.fillWidth: true
+                }
+                Small {
+                    ui: page.ui
+                    visible: !mcat.android && mcat.mode === "tun" && mcat.strict && mcat.reconnectGuard
+                    text: "Экспериментально. Блокировка сохраняется, даже если автоповторы закончились. Чтобы снять блокировку, нажмите «Отключить» или закройте MCAT."
+                    Layout.fillWidth: true
+                }
                 Small { ui: page.ui;text:mcat.android?"Android 10+: проверка UID, защищённый прокси. Always-on/Lockdown — экспериментальный режим Android. Для Lockdown отключите split и прямую маршрутизацию. Метрики временно недоступны.":"TUN требует установки в Program Files и UAC. Строгий режим блокирует UDP, кроме перехваченного DNS. WFP ядра не является постоянным Kill Switch. Метрики временно недоступны.";Layout.fillWidth:true}
             }
         }

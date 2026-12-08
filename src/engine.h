@@ -7,6 +7,7 @@
 #include <QElapsedTimer>
 #ifndef Q_OS_ANDROID
 #include "windowssecurity.h"
+#include "reconnectguard.h"
 #endif
 
 class Engine : public QObject
@@ -27,6 +28,17 @@ public:
     QString healthDetails() const { return healthSummary; }
     int probeLatencyMs() const { return st == Online ? lastProbeMs : -1; }
     State state() const { return st; }
+    bool reconnectGuardActive() const
+    {
+#ifndef Q_OS_ANDROID
+        return guard.active();
+#else
+        return false;
+#endif
+    }
+#ifndef Q_OS_ANDROID
+    QString releaseReconnectGuard();
+#endif
     bool busy() const { return st != Idle; }
     QString localProxyPassword() const
     {
@@ -65,9 +77,11 @@ private:
     void resetRequests();
 #ifdef Q_OS_ANDROID
     bool syncAndroidProxy();
-    QString androidProxySecret;
+    void syncAndroidHealth();
+    QString androidProxySecret, androidHealthSnapshot;
 #endif
 #ifndef Q_OS_ANDROID
+    ReconnectGuard guard;
     CoreJob coreJob, validatorJob;
     QString proxySecret;
     int httpPort = 10809; // Windows session-specific HTTP inbound

@@ -40,6 +40,29 @@ public class McatVpnService extends VpnService {
         McatVpnService service = instance;
         return service == null || service.stopping || !"running".equals(state) ? "" : service.proxySecret;
     }
+    // Publish one immutable, session-scoped result for the watchdog and the UI.
+    private volatile String healthResult = "";
+    private boolean healthPending;
+    private long healthSequence;
+    public static String healthSnapshot() {
+        McatVpnService service = instance;
+        if (service == null || service.stopping || service.policyInvalidated || !"running".equals(state)) return "";
+        return service.healthResult;
+    }
+    public static void requestHealthCheck() {
+        McatVpnService service = instance;
+        if (service != null) service.main.post(() -> {
+            if (instance == service && !service.healthPending && !service.stopping && "running".equals(state)) {
+                service.main.removeCallbacks(service.watchdog);
+                service.checkHealth();
+            }
+        });
+    }
+    private void clearHealth() {
+        main.removeCallbacks(watchdog);
+        healthPending = false;
+        healthResult = "";
+    }
     private volatile boolean policyInvalidated;
     private volatile int activeSplitMode;
     private final BroadcastReceiver packageChanges = new BroadcastReceiver() {
@@ -350,7 +373,8 @@ public class McatVpnService extends VpnService {
                     resetTrafficNotification(true);
                     failedChecks = 0;
                     healthySince = lastHealthyAt = -1;
-                    if (reconnectEnabled) scheduleHealth(10000);
+                    clearHealth();
+                    scheduleHealth(0);
                 }
             });
         } catch (MissingApp error) {
@@ -368,15 +392,38 @@ public class McatVpnService extends VpnService {
     // Never use the system proxy or treat a successful TCP handshake as healthy.
     private void scheduleHealth(long delay) {
         main.removeCallbacks(watchdog);
-        if (!stopping && reconnectEnabled) main.postDelayed(watchdog, delay);
+        if (!stopping && !policyInvalidated && "running".equals(state)) main.postDelayed(watchdog, delay);
     }
 
     private void checkHealth() {
-        if (stopping || !reconnectEnabled || !"running".equals(state)) return;
+        if (stopping || policyInvalidated || healthPending || !"running".equals(state)) return;
+        final String secret = proxySecret;
+        if (secret.isEmpty()) return;
+        healthPending = true;
         worker.execute(() -> {
-            final boolean ok = McatProxyProbe.check(proxySecret, false) || (!stopping && McatProxyProbe.check(proxySecret, true));
+            // Prefer a verified IPv4 response: one request gives health, RTT and exit IP.
+            if (stopping || policyInvalidated || !secret.equals(proxySecret)) return;
+            McatProxyProbe.Result ip = McatProxyProbe.probe(secret, true);
+            McatProxyProbe.Result fallback = null;
+            if (!ip.ok && !stopping && !policyInvalidated && secret.equals(proxySecret))
+                fallback = McatProxyProbe.probe(secret, false);
+            final McatProxyProbe.Result gstatic = fallback;
             main.post(() -> {
-                if (stopping || !"running".equals(state)) return;
+                if (instance != this || stopping || policyInvalidated || !"running".equals(state) || !secret.equals(proxySecret)) return;
+                healthPending = false;
+                final boolean ok = ip.ok || (gstatic != null && gstatic.ok);
+                final McatProxyProbe.Result successful = ip.ok ? ip : gstatic;
+                try {
+                    JSONObject result = new JSONObject();
+                    result.put("sequence", ++healthSequence).put("ok", ok)
+                        .put("latencyMs", ok ? successful.latencyMs : -1)
+                        .put("ip", ip.ok ? ip.ip : "")
+                        .put("detail", ip.ok ? "api.ipify.org · " + ip.detail() :
+                            (ok ? "www.gstatic.com · " + successful.detail() :
+                                "api.ipify.org · " + ip.detail() + " / www.gstatic.com · " +
+                                (gstatic == null ? "not checked" : gstatic.detail())));
+                    healthResult = result.toString();
+                } catch (Exception error) { healthResult = ""; }
                 if (ok) {
                     failedChecks = 0;
                     long now = android.os.SystemClock.elapsedRealtime();
@@ -385,7 +432,7 @@ public class McatVpnService extends VpnService {
                     if (now - healthySince >= 60000) reconnectAttempts = 0;
                 } else {
                     healthySince = lastHealthyAt = -1;
-                    if (++failedChecks >= 3) { scheduleRecovery(); return; }
+                    if (reconnectEnabled && ++failedChecks >= 3) { scheduleRecovery(); return; }
                 }
                 scheduleHealth(10000);
             });
@@ -394,7 +441,7 @@ public class McatVpnService extends VpnService {
 
     private void scheduleRecovery() {
         if (stopping || policyInvalidated || "blocked".equals(state) || !reconnectEnabled) return;
-        main.removeCallbacks(watchdog);
+        clearHealth();
         main.removeCallbacks(retry);
         if (reconnectAttempts >= 6) {
             holdBlocked("error: Переподключение остановлено · подключитесь вручную");
@@ -442,7 +489,7 @@ public class McatVpnService extends VpnService {
         if (tun == null) { finish(result); return; }
         policyInvalidated = true;
         proxySecret = "";
-        main.removeCallbacks(watchdog);
+        clearHealth();
         main.removeCallbacks(retry);
         state = "blocked";
         resetTrafficNotification(false);
@@ -454,7 +501,7 @@ public class McatVpnService extends VpnService {
         if (stopping) return;
         stopping = true;
         proxySecret = "";
-        main.removeCallbacks(watchdog);
+        clearHealth();
         main.removeCallbacks(retry);
         terminalState = result;
         state = "stopping";
@@ -485,7 +532,7 @@ public class McatVpnService extends VpnService {
         trafficRate = null;
         stopForeground(STOP_FOREGROUND_REMOVE);
         proxySecret = "";
-        main.removeCallbacks(watchdog);
+        clearHealth();
         main.removeCallbacks(retry);
         state = "stopping";
         worker.execute(() -> {

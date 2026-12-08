@@ -67,7 +67,9 @@ ScrollView {
                 Label { anchors.centerIn: parent; text: "✓"; color: "#12261B"; font.bold: true; font.pixelSize: 13 }
             }
             Label {
-                text: mcat.online ? "Подключено" : mcat.busy ? "Соединение не подтверждено" : "Отключено"
+                text: mcat.online ? "Подключено"
+                    : mcat.reconnectGuardActive ? "Трафик вне VPN заблокирован"
+                    : mcat.busy ? "Соединение не подтверждено" : "Отключено"
                 color: mcat.online ? "#22C55E" : "#EF4444"
                 font.pixelSize: page.mobile ? 22 : 24; font.weight: Font.DemiBold
                 wrapMode: Text.Wrap; horizontalAlignment: Text.AlignHCenter

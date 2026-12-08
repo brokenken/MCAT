@@ -9,6 +9,7 @@
 #include <stdexcept>
 
 static constexpr auto activity = "org/mcat/vpn/McatActivity";
+static constexpr auto vpnService = "org/mcat/vpn/McatVpnService";
 static QString javaState()
 {
     return QJniObject::callStaticObjectMethod(activity, "vpnState", "()Ljava/lang/String;").toString();
@@ -35,8 +36,7 @@ Engine::Engine(QObject* p) : QObject(p)
 bool Engine::syncAndroidProxy()
 {
     const auto secret =
-        QJniObject::callStaticObjectMethod("org/mcat/vpn/McatVpnService", "sessionProxySecret", "()Ljava/lang/String;")
-            .toString();
+        QJniObject::callStaticObjectMethod(vpnService, "sessionProxySecret", "()Ljava/lang/String;").toString();
     if (secret.size() != 64)
         return false;
     if (secret != androidProxySecret)
@@ -45,6 +45,11 @@ bool Engine::syncAndroidProxy()
         resetRequests();
         androidProxySecret = secret;
         proxied.setProxy(QNetworkProxy(QNetworkProxy::HttpProxy, "127.0.0.1", 10809, "mcat", secret));
+        if (st == Online)
+        {
+            emit ip("—");
+            set(Degraded, "Проверка нового соединения…");
+        }
     }
     return true;
 }
@@ -109,6 +114,7 @@ void Engine::resetRequests()
     }
     probeBusy = metricsBusy = diagnosticBusy = exitIpPending = false;
     lastProbeMs = -1;
+    androidHealthSnapshot.clear();
     healthSummary = "HTTPS: проверка ещё не выполнялась";
 }
 void Engine::finish()
@@ -177,11 +183,20 @@ void Engine::tick()
         set(Starting, "Android VPN · переподключение…");
     }
     if (js == "running" && !syncAndroidProxy())
+    {
+        if (st == Online)
+        {
+            ++generation;
+            resetRequests();
+            androidProxySecret.clear();
+            emit ip("—");
+            set(Degraded, "Ожидание защищённого прокси…");
+        }
         return;
+    }
     if (js == "running" && (st == Starting || st == Idle))
     {
         set(Degraded, "Проверка маршрута…");
-        probe();
     }
     if (st == Starting && js == "starting" && deadline.isValid() && deadline.elapsed() > 120000)
     {
@@ -190,10 +205,45 @@ void Engine::tick()
     }
     if (st != Online && st != Degraded)
         return;
-    if (ticks % 10 == 0)
-        probe();
+    if (js == "running")
+        syncAndroidHealth();
     // No unauthenticated metrics HTTP listener on Android. Per-route counters
     // are intentionally unavailable until a private native stats API is wired.
+}
+void Engine::probe()
+{
+    if (st == Stopping || javaState() != "running" || !syncAndroidProxy())
+        return;
+    QJniObject::callStaticMethod<void>(vpnService, "requestHealthCheck", "()V");
+}
+void Engine::syncAndroidHealth()
+{
+    const auto snapshot =
+        QJniObject::callStaticObjectMethod(vpnService, "healthSnapshot", "()Ljava/lang/String;").toString();
+    if (snapshot.isEmpty() || snapshot == androidHealthSnapshot)
+        return;
+    const auto doc = QJsonDocument::fromJson(snapshot.toUtf8());
+    if (!doc.isObject())
+        return;
+    const auto result = doc.object();
+    if (!result.value("ok").isBool())
+        return;
+    androidHealthSnapshot = snapshot;
+    healthSummary = "HTTPS: " + result.value("detail").toString();
+    if (!result.value("ok").toBool())
+    {
+        emit log(healthSummary);
+        emit ip("—");
+        set(Degraded, "HTTPS-проверка не прошла · повторная проверка");
+        return;
+    }
+    lastProbeMs = qBound(0, result.value("latencyMs").toInt(), 60000);
+    healthSummary += QString(" · %1 мс").arg(lastProbeMs);
+    const auto value = result.value("ip").toString();
+    QHostAddress address;
+    emit ip(address.setAddress(value) && address.protocol() == QAbstractSocket::IPv4Protocol ? value
+                                                                                             : QStringLiteral("—"));
+    set(Online, "Подключено");
 }
 void Engine::diagnostics()
 {

@@ -35,61 +35,92 @@ final class McatProxyProbe {
         }
         throw new IOException("Too many HTTP headers");
     }
-    private static boolean ipv4(InputStream input, java.util.Map<String,String> h) throws IOException {
+    static String ipv4(InputStream input, java.util.Map<String,String> h) throws IOException {
         ByteArrayOutputStream body = new ByteArrayOutputStream();
         if ("chunked".equalsIgnoreCase(h.get("transfer-encoding"))) {
             while (true) {
                 int size = Integer.parseInt(line(input).split(";",2)[0].trim(),16);
                 if (size == 0) break;
-                if (size < 0 || size > 64-body.size()) return false;
-                for(int i=0;i<size;i++) { int b=input.read(); if(b<0) return false; body.write(b); }
-                if(!line(input).isEmpty()) return false;
+                if (size < 0 || size > 64-body.size()) return "";
+                for(int i=0;i<size;i++) { int b=input.read(); if(b<0) return ""; body.write(b); }
+                if(!line(input).isEmpty()) return "";
             }
         } else if (h.containsKey("content-length")) {
             int size = Integer.parseInt(h.get("content-length"));
-            if(size < 1 || size > 64) return false;
-            for(int i=0;i<size;i++) { int b=input.read(); if(b<0) return false; body.write(b); }
+            if(size < 1 || size > 64) return "";
+            for(int i=0;i<size;i++) { int b=input.read(); if(b<0) return ""; body.write(b); }
         } else {
-            for(int b; (b=input.read()) >= 0;) { if(body.size()>=64) return false; body.write(b); }
+            for(int b; (b=input.read()) >= 0;) { if(body.size()>=64) return ""; body.write(b); }
         }
         String[] parts = body.toString("US-ASCII").trim().split("\\.",-1);
-        if(parts.length != 4) return false;
-        for(String p:parts) if(!p.matches("[0-9]{1,3}") || Integer.parseInt(p)>255) return false;
-        return true;
+        if(parts.length != 4) return "";
+        for(String p:parts) if(!p.matches("[0-9]{1,3}") || Integer.parseInt(p)>255) return "";
+        return body.toString("US-ASCII").trim();
     }
+    static final class Result {
+        final boolean ok;
+        final int httpCode;
+        final long latencyMs;
+        final String ip, stage;
+        Result(boolean ok, int httpCode, long latencyMs, String ip, String stage) {
+            this.ok = ok;
+            this.httpCode = httpCode;
+            this.latencyMs = latencyMs;
+            this.ip = ip;
+            this.stage = stage;
+        }
+        String detail() { return stage + " · HTTP " + httpCode; }
+    }
+
     static boolean check(String secret, boolean ipCheck) {
-        if (secret == null || !secret.matches("[0-9a-f]{64}")) return false;
+        return probe(secret, ipCheck).ok;
+    }
+
+    static Result probe(String secret, boolean ipCheck) {
+        if (secret == null || !secret.matches("[0-9a-f]{64}"))
+            return new Result(false, 0, 0, "", "credentials");
         final String host = ipCheck ? "api.ipify.org" : "www.gstatic.com";
         final String path = ipCheck ? "/" : "/generate_204";
         final String auth = Base64.getEncoder().encodeToString(("mcat:" + secret).getBytes(StandardCharsets.US_ASCII));
+        final long start = System.nanoTime();
+        String stage = "loopback";
+        int httpCode = 0;
         ScheduledExecutorService deadline = Executors.newSingleThreadScheduledExecutor(r -> {
-            Thread t = new Thread(r,"MCAT-health-deadline"); t.setDaemon(true); return t;
+            Thread t = new Thread(r, "MCAT-health-deadline"); t.setDaemon(true); return t;
         });
         try (Socket tcp = new Socket(Proxy.NO_PROXY)) {
             deadline.schedule(() -> { try { tcp.close(); } catch(IOException ignored) {} }, 12, TimeUnit.SECONDS);
             tcp.connect(new InetSocketAddress("127.0.0.1", 10809), 6000);
             tcp.setSoTimeout(6000);
+            stage = "CONNECT";
             OutputStream out = tcp.getOutputStream();
             out.write(("CONNECT " + host + ":443 HTTP/1.1\r\nHost: " + host + ":443\r\nProxy-Authorization: Basic " + auth + "\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
             out.flush();
             InputStream in = tcp.getInputStream();
-            if (status(line(in)) != 200) return false;
+            httpCode = status(line(in));
+            if (httpCode != 200) return new Result(false, httpCode, 0, "", stage);
             headers(in);
+            stage = "TLS";
+            httpCode = 0;
             try (SSLSocket ssl = (SSLSocket)((SSLSocketFactory)SSLSocketFactory.getDefault()).createSocket(tcp, host, 443, true)) {
                 ssl.setSoTimeout(6000);
                 SSLParameters params = ssl.getSSLParameters();
                 params.setEndpointIdentificationAlgorithm("HTTPS");
                 ssl.setSSLParameters(params);
                 ssl.startHandshake();
+                stage = "HTTPS";
                 OutputStream tls = ssl.getOutputStream();
                 tls.write(("GET " + path + " HTTP/1.1\r\nHost: " + host + "\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
                 tls.flush();
                 InputStream reply = ssl.getInputStream();
-                int code = status(line(reply));
+                httpCode = status(line(reply));
                 java.util.Map<String,String> h = headers(reply);
-                return ipCheck ? code == 200 && ipv4(reply,h) : code == 204;
+                String ip = ipCheck && httpCode == 200 ? ipv4(reply, h) : "";
+                boolean ok = ipCheck ? httpCode == 200 && !ip.isEmpty() : httpCode == 204;
+                return new Result(ok, httpCode, TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start), ip, stage);
             }
-        } catch (IOException | RuntimeException error) { return false; }
-        finally { deadline.shutdownNow(); }
+        } catch (IOException | RuntimeException error) {
+            return new Result(false, httpCode, 0, "", stage + " / " + error.getClass().getSimpleName());
+        } finally { deadline.shutdownNow(); }
     }
 }

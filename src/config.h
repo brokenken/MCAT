@@ -25,6 +25,7 @@ struct Options
     QString mode = "tun";
     int manual = -1, mtu = 1400;
     bool android = false, strict = false, blockQuic = false, ipv4Dns = false, autoRuSplit = false, autoReconnect = true;
+    bool reconnectGuard = false;
     QString logLevel = "warning";
     SplitMode splitMode = SplitMode::Off;
     QStringList splitApps;
