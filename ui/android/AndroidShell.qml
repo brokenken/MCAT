@@ -13,20 +13,30 @@ ColumnLayout {
     }
     Rectangle {
         Layout.fillWidth:true; Layout.preferredHeight:58
-        color:Qt.darker(shell.ui.appearance.backgroundColor,1.14)
+        color: shell.ui.chrome
         RowLayout {
             anchors.fill:parent; anchors.leftMargin:14; anchors.rightMargin:14; spacing:8
             Image { source:"qrc:/mcat/app.png"; Layout.preferredWidth:36; Layout.preferredHeight:36; fillMode:Image.PreserveAspectFit; smooth:true }
-            Label { text:"MCAT"; font.pixelSize:24; font.bold:true; font.letterSpacing:2; Layout.fillWidth:true }
-            Small { ui:shell.ui; text:Qt.application.version }
+            Label { text:"MCAT"; font.pixelSize:21; font.bold:true; font.letterSpacing:2; Layout.fillWidth:true }
+            Rectangle {
+                Layout.preferredWidth: 8; Layout.preferredHeight: 8
+                radius: 4; color: shell.ui.statusColor
+            }
+            Small {
+                ui: shell.ui
+                text: shell.ui.connectionStatus
+                Layout.maximumWidth: shell.width * 0.53
+                horizontalAlignment: Text.AlignRight
+            }
         }
     }
     PageStack { ui:shell.ui }
     Rectangle {
         Layout.fillWidth:true; Layout.preferredHeight:64
-        color:Qt.darker(shell.ui.appearance.backgroundColor,1.14)
+        color: shell.ui.chrome
+        Rectangle { width: parent.width; height: 1; color: shell.ui.outline }
         RowLayout {
-            anchors.fill:parent; anchors.margins:4; spacing:3
+            anchors.fill:parent; anchors.margins:8; spacing:6
             Repeater {
                 model: [0,1,4,5]
                 delegate: NavButton {

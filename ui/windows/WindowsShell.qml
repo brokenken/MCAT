@@ -10,32 +10,70 @@ RowLayout {
     Rectangle {
         Layout.preferredWidth: shell.compact ? 68 : 208
         Layout.fillHeight: true
-        color: Qt.darker(shell.ui.appearance.backgroundColor,1.08)
+        color: shell.ui.chrome
+        Rectangle {
+            anchors.right: parent.right
+            height: parent.height
+            width: 1
+            color: shell.ui.outline
+        }
         ColumnLayout {
-            anchors.fill: parent; anchors.margins: shell.compact ? 8 : 14
-            spacing: 7
+            anchors.fill: parent
+            anchors.margins: shell.compact ? 8 : 14
+            spacing: 5
             RowLayout {
                 Layout.fillWidth: true
-                Image { source:"qrc:/mcat/mascot.png"; Layout.preferredWidth:shell.compact?46:60; Layout.preferredHeight:shell.compact?46:60; fillMode:Image.PreserveAspectFit; smooth:true }
+                Layout.topMargin: 6
+                Layout.bottomMargin: 22
+                spacing: 10
+                Image {
+                    source: "qrc:/mcat/app.png"
+                    Layout.preferredWidth: 42
+                    Layout.preferredHeight: 42
+                    Layout.alignment: Qt.AlignHCenter
+                    fillMode: Image.PreserveAspectFit
+                    mipmap: true
+                }
                 ColumnLayout {
                     visible: !shell.compact
-                    spacing: 2
-                    Label { text:"MCAT"; font.pixelSize:24; font.bold:true; font.letterSpacing:2 }
-                    Small { ui:shell.ui; text:"VPN · "+Qt.application.version }
+                    spacing: 1
+                    Label { text: "MCAT"; font.pixelSize: 21; font.bold: true; font.letterSpacing: 2 }
+                    Small { ui: shell.ui; text: "VPN · " + Qt.application.version }
                 }
             }
-            Item { Layout.preferredHeight: 12 }
             Repeater {
                 model: shell.ui.sections.length
                 delegate: NavButton {
                     required property int index
-                    ui: shell.ui; section:index; compact:shell.compact
-                    Layout.fillWidth:true
+                    ui: shell.ui
+                    section: index
+                    compact: shell.compact
+                    Layout.fillWidth: true
                 }
             }
-            Item { Layout.fillHeight:true }
-            Rectangle { Layout.alignment:Qt.AlignHCenter; width:10; height:10; radius:5; color:shell.ui.connectionColor }
-            Small { ui:shell.ui; visible:!shell.compact; Layout.fillWidth:true; horizontalAlignment:Text.AlignHCenter; text:shell.ui.backend.online?"VPN активен":"VPN не подтверждён" }
+            Item { Layout.fillHeight: true }
+            Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: shell.ui.outline }
+            RowLayout {
+                Layout.fillWidth: !shell.compact
+                Layout.alignment: Qt.AlignHCenter
+                Layout.margins: 10
+                spacing: 10
+                Rectangle {
+                    Layout.alignment: Qt.AlignHCenter
+                    implicitWidth: 10
+                    implicitHeight: 10
+                    radius: 5
+                    color: shell.ui.statusColor
+                    Accessible.name: shell.ui.connectionStatus
+                }
+                Small {
+                    ui: shell.ui
+                    visible: !shell.compact
+                    Layout.fillWidth: true
+                    font.pixelSize: 13
+                    text: shell.ui.connectionStatus
+                }
+            }
         }
     }
     PageStack { ui: shell.ui }

@@ -5,19 +5,21 @@ Switch {
     id: control
     required property var ui
     implicitHeight: Math.max(44, implicitContentHeight + 12)
-    spacing: 10
+    horizontalPadding: 0
+    spacing: 12
     indicator: Rectangle {
         implicitWidth: 42; implicitHeight: 24
-        x: control.mirrored ? control.width - width - control.rightPadding : control.leftPadding
+        x: control.mirrored ? control.leftPadding : control.width - width - control.rightPadding
         y: (control.height - height) / 2
         radius: 12
-        color: control.checked ? "#22C55E" : Qt.lighter(control.ui.panel, 1.25)
-        border.color: control.activeFocus ? control.ui.appearance.accentColor : control.ui.outline
+        color: control.checked ? control.ui.appearance.accentColor : Qt.tint(control.ui.panel, "#32FFFFFF")
+        border.color: control.visualFocus ? "#FFFFFF" : "#47FFFFFF"
+        border.width: control.visualFocus ? 2 : 1
         opacity: control.enabled ? 1 : 0.55
         Behavior on color { ColorAnimation { duration: 150 } }
         Rectangle {
             width: 18; height: width; radius: width/2
-            x: control.checked ? parent.width - width - 3 : 3
+            x: 3 + control.visualPosition * (parent.width - width - 6)
             anchors.verticalCenter: parent.verticalCenter
             color: "#F5F3FF"
             Behavior on x { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
@@ -26,10 +28,10 @@ Switch {
     contentItem: Label {
         text: control.text
         color: control.enabled ? "#F5F3FF" : control.ui.muted
-        leftPadding: control.mirrored ? 0 : control.indicator.width + control.spacing
-        rightPadding: control.mirrored ? control.indicator.width + control.spacing : 0
+        leftPadding: control.mirrored ? control.indicator.width + control.spacing : 0
+        rightPadding: control.mirrored ? 0 : control.indicator.width + control.spacing
         verticalAlignment: Text.AlignVCenter
         wrapMode: Text.Wrap
-        font.pixelSize: 13
+        font.pixelSize: 14
     }
 }

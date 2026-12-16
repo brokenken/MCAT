@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(MCAT VERSION 4.6.2 LANGUAGES CXX)
+project(MCAT VERSION 4.6.3 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
@@ -55,19 +55,22 @@ if(ANDROID)
     configure_file("${mcat_vcpkg_target_dir}/share/mcat-android-core/libv2ray.aar"
       "${android_package_dir}/libs/libv2ray.aar" COPYONLY)
     set_target_properties(MCAT PROPERTIES QT_ANDROID_COMPILE_SDK_VERSION 36)
-  else()
-    set(android_aar "${android_package_dir}/libs/libv2ray.aar")
-    if(NOT EXISTS "${android_aar}")
-      message(FATAL_ERROR "Run fetch-android-core.ps1 to download AndroidLibXrayLite v26.12.2.")
+  endif()
+  # Verify the packaged bytes even when vcpkg restores the port from a binary cache.
+  set(android_aar "${android_package_dir}/libs/libv2ray.aar")
+  if(NOT EXISTS "${android_aar}")
+    message(FATAL_ERROR "Run fetch-android-core.ps1 to download AndroidLibXrayLite v26.12.11.")
+  endif()
+  file(SHA512 "${android_aar}" android_aar_sha512)
+  if(NOT android_aar_sha512 STREQUAL
+      "5e6b7e0a24341d3a3fa969db2667229abcb946171172964f4dcc02725cb13668120cb33480123ac1302c398b0ded52cc5943d8200a2c81016a0b7c4099a6f981")
+    if(mcat_vcpkg)
+      message(FATAL_ERROR "Unexpected libv2ray.aar hash. Reinstall mcat-android-core from the pinned source without a binary cache.")
     endif()
-    file(SHA512 "${android_aar}" android_aar_sha512)
-    if(NOT android_aar_sha512 STREQUAL
-        "efc2796bcc28091388dd05769270f096bea3deb9ba1ee22b5d46382922f88e1c60b0cd0b50e4736b3c0edbfc80e52b6ac5db21ff835c4479df2ba2f21ac964f6")
-      message(FATAL_ERROR "Unexpected libv2ray.aar hash. Run fetch-android-core.ps1 to install the pinned AAR.")
-    endif()
+    message(FATAL_ERROR "Unexpected libv2ray.aar hash. Run fetch-android-core.ps1 to install the pinned AAR.")
   endif()
   target_sources(MCAT PRIVATE src/engine_android.cpp)
-  set(android_version_code 4006004)
+  set(android_version_code 4006005)
   set_target_properties(MCAT PROPERTIES
     QT_ANDROID_VERSION_CODE "${android_version_code}"
     QT_ANDROID_VERSION_NAME "${PROJECT_VERSION}"
@@ -119,6 +122,9 @@ set(mcat_qml_files
   ui/common/PowerButton.qml
   ui/common/ProfileRow.qml
   ui/common/RouteCard.qml
+  ui/common/RouteChecks.qml
+  ui/common/SectionNote.qml
+  ui/common/SectionPanel.qml
   ui/common/Small.qml
   ui/common/SpeedChart.qml
   ui/common/TrafficHistory.qml

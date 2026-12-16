@@ -13,7 +13,8 @@ TextField {
     leftPadding: searchIcon ? 38 : 12; rightPadding: 12
     background: Rectangle {
         radius: 12
-        color: Qt.darker(field.ui.panel, 1.12)
+        color: Qt.darker(field.ui.panel, 1.23)
+        border.width: field.activeFocus ? 2 : 1
         border.color: field.activeFocus ? field.ui.appearance.accentColor : field.ui.outline
         Image {
             visible: field.searchIcon

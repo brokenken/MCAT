@@ -5,6 +5,8 @@
 #include <windows.h>
 #include <iphlpapi.h>
 #include "windowssecurity.h"
+#include "listenersnapshot.h"
+#include <cstddef>
 #include "core_hashes.h"
 #include "config.h"
 #include <QCoreApplication>
@@ -59,15 +61,15 @@ bool ownedLoopbackListener(const QProcess& process, int port)
 {
     if (process.state() != QProcess::Running || port < 1 || port > 65535)
         return false;
-    DWORD size = 0;
-    if (GetExtendedTcpTable(nullptr, &size, FALSE, AF_INET, TCP_TABLE_OWNER_PID_LISTENER, 0) !=
-            ERROR_INSUFFICIENT_BUFFER ||
-        size == 0 || size > 16 * 1024 * 1024)
-        return false;
-    QByteArray bytes(int(size), '\0');
-    if (GetExtendedTcpTable(bytes.data(), &size, FALSE, AF_INET, TCP_TABLE_OWNER_PID_LISTENER, 0) != NO_ERROR)
+    QByteArray bytes;
+    const auto query = [](void* buffer, DWORD* size)
+    { return GetExtendedTcpTable(buffer, size, FALSE, AF_INET, TCP_TABLE_OWNER_PID_LISTENER, 0); };
+    constexpr auto headerSize = offsetof(MIB_TCPTABLE_OWNER_PID, table);
+    if (!mcat::readListenerSnapshot(bytes, ERROR_INSUFFICIENT_BUFFER, query) || std::size_t(bytes.size()) < headerSize)
         return false;
     const auto* table = reinterpret_cast<const MIB_TCPTABLE_OWNER_PID*>(bytes.constData());
+    if (table->dwNumEntries > (std::size_t(bytes.size()) - headerSize) / sizeof(MIB_TCPROW_OWNER_PID))
+        return false;
     bool found = false;
     for (DWORD i = 0; i < table->dwNumEntries; ++i)
     {

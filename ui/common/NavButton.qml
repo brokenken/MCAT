@@ -11,12 +11,26 @@ Button {
     property bool selected: ui.tab === section
     text: ui.sections[section]
     Accessible.name: text
-    implicitHeight: vertical ? 58 : 48
+    Accessible.selected: selected
+    implicitHeight: 48
+    topInset: 0
+    bottomInset: 0
+    leftPadding: compact ? 6 : 12
+    rightPadding: compact ? 6 : 8
     onClicked: ui.navigate(section)
     background: Rectangle {
-        radius: 12
-        color: nav.selected ? Qt.tint(nav.ui.panel, Qt.rgba(nav.ui.appearance.accentColor.r,nav.ui.appearance.accentColor.g,nav.ui.appearance.accentColor.b,0.37)) : nav.hovered ? nav.ui.panel : "transparent"
-        border.color: nav.activeFocus ? nav.ui.appearance.accentColor : "transparent"
+        radius: nav.vertical ? height / 2 : 12
+        color: nav.selected ? nav.ui.selection : nav.hovered ? nav.ui.panel : "transparent"
+        border.color: nav.visualFocus ? "#FFFFFF" : "transparent"
+        Rectangle {
+            visible: nav.selected && !nav.vertical
+            anchors.left: parent.left
+            anchors.verticalCenter: parent.verticalCenter
+            width: 3
+            height: 20
+            radius: 1.5
+            color: Qt.lighter(nav.ui.appearance.accentColor, 1.35)
+        }
         Behavior on color { ColorAnimation { duration: 130 } }
     }
     contentItem: GridLayout {
@@ -34,7 +48,8 @@ Button {
             text: nav.text
             elide: Text.ElideRight
             horizontalAlignment: nav.vertical ? Text.AlignHCenter : Text.AlignLeft
-            font.pixelSize: nav.vertical ? 10 : 13
+            font.pixelSize: 14
+            font.weight: nav.selected ? Font.DemiBold : Font.Normal
             color: nav.selected ? "#F5F3FF" : nav.ui.muted
         }
     }

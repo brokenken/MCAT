@@ -3,7 +3,7 @@ set(VCPKG_POLICY_EMPTY_INCLUDE_FOLDER enabled)
 vcpkg_download_distfile(aar
     URLS "https://github.com/2dust/AndroidLibXrayLite/releases/download/v${VERSION}/libv2ray.aar"
     FILENAME "AndroidLibXrayLite-${VERSION}.aar"
-    SHA512 efc2796bcc28091388dd05769270f096bea3deb9ba1ee22b5d46382922f88e1c60b0cd0b50e4736b3c0edbfc80e52b6ac5db21ff835c4479df2ba2f21ac964f6
+    SHA512 5e6b7e0a24341d3a3fa969db2667229abcb946171172964f4dcc02725cb13668120cb33480123ac1302c398b0ded52cc5943d8200a2c81016a0b7c4099a6f981
 )
 vcpkg_download_distfile(license
     URLS "https://raw.githubusercontent.com/2dust/AndroidLibXrayLite/v${VERSION}/LICENSE"

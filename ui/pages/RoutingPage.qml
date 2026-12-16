@@ -1,120 +1,243 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+
 ScrollView {
     id: page
     required property var ui
     readonly property var mcat: ui.backend
-    clip: true; contentWidth: availableWidth
-    ColumnLayout {
-        width: page.availableWidth; spacing: 12
-        Label { text: "Маршрутизация"; font.pixelSize: 23; font.bold: true; Layout.leftMargin:16; Layout.topMargin:16 }
-        Card {
-            ui:page.ui; Layout.leftMargin:16; Layout.rightMargin:16; implicitHeight: connectionTools.implicitHeight+24
-            ColumnLayout {
-                id:connectionTools; anchors.fill:parent; anchors.margins:12; spacing:8
-                Label { text:"Режим подключения"; font.bold:true }
-                Small { ui:page.ui; visible:mcat.android; text:"Android VPN · TUN" }
-                ComboBox { visible:!mcat.android; Layout.fillWidth:true; model:["TUN","Системный прокси","Локальный прокси"]; currentIndex:mcat.mode==="tun"?0:mcat.mode==="system"?1:2; enabled:!mcat.busy; onActivated:function(index){mcat.mode=["tun","system","local"][index]} }
-                ActionButton { ui:page.ui; text:mcat.busy?"Проверить подключение":mcat.checkingEndpoints?"Проверяем серверы…":"Проверить серверы напрямую (TCP)"; Layout.fillWidth:true; enabled:mcat.busy || (!mcat.checkingEndpoints && mcat.profiles.length>0); onClicked:{ if(mcat.busy) mcat.probe(); else mcat.checkEndpoints() } }
-                ActionButton { ui:page.ui; text:mcat.checkingRoutes?"Отменить HTTPS-проверку":"HTTPS-проверка до подключения"; Layout.fillWidth:true; enabled:!mcat.busy && mcat.profiles.length>0; onClicked:{ if(mcat.checkingRoutes) mcat.cancelRouteChecks(); else mcat.checkRoutes(mcat.selected-1) } }
-            }
-        }
-        Card {
-            ui:page.ui; Layout.leftMargin:16; Layout.rightMargin:16; implicitHeight: diagnosticCol.implicitHeight+24
-            ColumnLayout {
-                id:diagnosticCol; anchors.fill:parent; anchors.margins:12; spacing:8
-                Label {text:"Диагностика соединения"; font.bold:true}
-                Small {ui:page.ui; text:mcat.status; Layout.fillWidth:true}
-                Small {ui:page.ui; text:mcat.healthDetails; Layout.fillWidth:true}
-                Small {ui:page.ui; text:"Задержка HTTPS: "+(mcat.probeLatencyMs>=0?mcat.probeLatencyMs+" мс":"—"); Layout.fillWidth:true}
-                Small {ui:page.ui; text:"Выходной IP прокси: "+mcat.ip; Layout.fillWidth:true}
-                Small {ui:page.ui; text: mcat.reconnectGuardActive
-                    ? "Защита строгого TUN активна, пока работает MCAT. HTTPS-проверка не подтверждает отсутствие утечек DNS/IPv6."
-                    : "Проверка прокси не подтверждает отсутствие утечек DNS/IPv6. Постоянной блокировки вне сессии MCAT нет."; Layout.fillWidth:true}
-                ActionButton {ui:page.ui; text:"Повторить HTTPS-проверку"; enabled:mcat.busy; Layout.fillWidth:true; onClicked:mcat.probe()}
-            }
-        }
-        Small { ui: page.ui; text: "Выберите, какие подключения проходят через VPN. Изменения применяются после переподключения."; Layout.fillWidth:true; Layout.leftMargin:16; Layout.rightMargin:16 }
-                Card { ui: page.ui;
-                    Layout.leftMargin: 16; Layout.rightMargin: 16
-                    implicitHeight: autoSplitCol.implicitHeight + 24
-                    ColumnLayout {
-                        id: autoSplitCol; anchors.fill: parent; anchors.margins: 12; spacing: 6
-                        Label { text: "Автоматический split tunneling"; font.bold: true; Layout.fillWidth: true; wrapMode: Text.Wrap }
-                        RowLayout { Layout.fillWidth: true
-                            Label { text: "Российские сервисы напрямую"; Layout.fillWidth: true; wrapMode: Text.Wrap }
-                            McatSwitch { ui: page.ui; Accessible.name: "Российские сервисы напрямую"; checked: mcat.autoRuSplit; enabled: !mcat.busy; onToggled: mcat.autoRuSplit = checked }
-                        }
-                        Small { ui: page.ui; text: "Домены .ru, .рф, .su и известные домены VK/Яндекса идут напрямую (приоритет перед ручными правилами). Остальные — по настройкам VPN. Сервисы видят обычный IP. DNS в TUN остаётся через VPN. Применяется при следующем подключении."; Layout.fillWidth:true }
-                    }
-                }
-                Card { ui: page.ui;
-                    visible: mcat.mode === "tun"
-                    Layout.leftMargin: 16; Layout.rightMargin: 16
-                    implicitHeight: splitCol.implicitHeight + 24
-                    ColumnLayout {
-                        id: splitCol
-                        anchors.fill: parent; anchors.margins: 12; spacing: 8
+    readonly property bool wide: availableWidth >= 730
+    readonly property int inset: availableWidth < 360 ? 12 : 16
+    readonly property bool tun: mcat.mode === "tun"
+    readonly property bool strictTun: tun && !mcat.android && mcat.strict
+    readonly property bool manual: mcat.splitMode !== 0
+    clip: true
+    contentWidth: availableWidth
+    ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
 
-                        Label { text: "Раздельное туннелирование"; font.bold: true }
-                        ComboBox {
+    ColumnLayout {
+        width: page.availableWidth
+        spacing: 14
+        Label {
+            text: "Маршрутизация"
+            font.pixelSize: 23
+            font.bold: true
+            Accessible.role: Accessible.Heading
+            Layout.leftMargin: page.inset
+            Layout.topMargin: 16
+        }
+        GridLayout {
+            Layout.fillWidth: true
+            Layout.leftMargin: page.inset
+            Layout.rightMargin: page.inset
+            Layout.bottomMargin: 20
+            columns: page.wide ? 2 : 1
+            columnSpacing: 14
+            rowSpacing: 14
+            ColumnLayout {
+                Layout.fillWidth: true
+                Layout.preferredWidth: 1
+                Layout.alignment: Qt.AlignTop
+                spacing: 14
+                SectionPanel {
+                    ui: page.ui
+                    heading: "Режим подключения"
+                    SectionNote {
+                        ui: page.ui
+                        visible: page.mcat.android
+                        text: "Android VPN · TUN"
+                    }
+                    ComboBox {
+                        Layout.fillWidth: true
+                        visible: !page.mcat.android
+                        Accessible.name: "Режим подключения"
+                        model: ["TUN", "Системный прокси", "Локальный прокси"]
+                        currentIndex: page.tun ? 0 : page.mcat.mode === "system" ? 1 : 2
+                        enabled: !page.mcat.busy
+                        onActivated: function(index) { page.mcat.mode = ["tun", "system", "local"][index] }
+                    }
+                    SectionNote {
+                        ui: page.ui
+                        text: page.mcat.busy ? "Для изменения правил отключите VPN."
+                            : page.tun ? "Правила применятся при следующем подключении."
+                            : "В режиме прокси правила для приложений не действуют."
+                    }
+                    SectionNote {
+                        ui: page.ui
+                        visible: page.strictTun && (page.manual || page.mcat.autoRuSplit)
+                        color: "#FFD18D"
+                        text: "Строгий TUN не запустится с исключениями. Отключите прямые подключения и выберите «Без исключений» или измените режим в настройках."
+                    }
+                }
+                SectionPanel {
+                    ui: page.ui
+                    heading: "Правила для сайтов"
+                    McatSwitch {
+                        ui: page.ui
+                        Layout.fillWidth: true
+                        text: "Российские сервисы напрямую"
+                        checked: page.mcat.autoRuSplit
+                        enabled: !page.mcat.busy
+                        onToggled: page.mcat.autoRuSplit = checked
+                    }
+                    SectionNote {
+                        ui: page.ui
+                        text: "При включении .ru, .рф, .su и некоторые домены VK и Яндекса идут напрямую. Эти сайты видят ваш обычный IP."
+                    }
+                    SectionNote {
+                        ui: page.ui
+                        visible: page.mcat.autoRuSplit && page.tun
+                        text: page.mcat.android ? "Правило действует для трафика, который проходит через MCAT."
+                            : "Правило важнее исключений для приложений. DNS в TUN идёт через VPN."
+                    }
+                }
+                SectionPanel {
+                    ui: page.ui
+                    visible: page.tun
+                    heading: "Правила для приложений"
+                    ComboBox {
+                        Layout.fillWidth: true
+                        Accessible.name: "Раздельное туннелирование"
+                        model: ["Без исключений", "Выбранные напрямую", "Выбранные через VPN"]
+                        currentIndex: page.mcat.splitMode
+                        enabled: !page.mcat.busy
+                        onActivated: function(index) { page.mcat.splitMode = index }
+                    }
+                    SectionNote {
+                        ui: page.ui
+                        text: !page.manual ? "Общие правила действуют для всех приложений."
+                            : page.mcat.splitMode === 1 ? "Приложения из списка обходят VPN."
+                            : "Только приложения из списка используют VPN. Остальные подключаются напрямую."
+                    }
+                    SectionNote {
+                        ui: page.ui
+                        visible: page.manual && page.mcat.splitApps.length === 0
+                        color: "#FFD18D"
+                        text: "Для подключения добавьте хотя бы одно приложение."
+                    }
+                    GridLayout {
+                        Layout.fillWidth: true
+                        visible: page.manual
+                        columns: page.availableWidth < 380 ? 1 : 2
+                        columnSpacing: 8
+                        rowSpacing: 6
+                        McatField {
+                            id: splitEntry
+                            ui: page.ui
                             Layout.fillWidth: true
-                            model: ["Без ручных исключений", "Выбранные приложения напрямую",
-                                    "Только выбранные приложения через VPN"]
-                            currentIndex: mcat.splitMode
-                            enabled: !mcat.busy
-                            onActivated: function(index) { mcat.splitMode = index }
-                        }
-                        Small { ui: page.ui;
-                            visible: mcat.splitMode !== 0
-                            Layout.fillWidth: true
-                            text: "Правила применятся при следующем подключении."
-                        }
-                        RowLayout {
-                            visible: mcat.splitMode !== 0
-                            Layout.fillWidth: true
-                            McatField { ui: page.ui;
-                                id: splitEntry
-                                Layout.fillWidth: true
-                                enabled: !mcat.busy
-                                placeholderText: mcat.android ? "com.android.chrome" : "chrome.exe"
-                                onAccepted: {
-                                    if (text.trim().length && mcat.addSplitApp(text)) clear()
-                                }
+                            Layout.minimumWidth: 0
+                            enabled: !page.mcat.busy
+                            placeholderText: page.mcat.android ? "com.android.chrome" : "chrome.exe"
+                            Accessible.name: page.mcat.android ? "Имя пакета" : "Имя или путь EXE"
+                            inputMethodHints: Qt.ImhNoPredictiveText | Qt.ImhNoAutoUppercase
+                            onAccepted: {
+                                if (text.trim().length && page.mcat.addSplitApp(text))
+                                    clear()
                             }
-                            ActionButton { ui: page.ui;
-                                text: "Добавить"
-                                enabled: !mcat.busy && splitEntry.text.trim().length > 0
-                                onClicked: splitEntry.accepted()
-                            }
                         }
-                        ActionButton { ui: page.ui;
-                            visible: mcat.splitMode !== 0
-                            enabled: !mcat.busy
-                            text: mcat.android ? "Выбрать приложение…" : "Выбрать EXE…"
-                            onClicked: {
-                                ui.dialogs.chooseSplitApp()
-                            }
+                        ActionButton {
+                            ui: page.ui
+                            Layout.fillWidth: page.availableWidth < 380
+                            text: "Добавить"
+                            enabled: !page.mcat.busy && splitEntry.text.trim().length > 0
+                            onClicked: splitEntry.accepted()
                         }
-                        Small { ui: page.ui;
-                            visible: mcat.splitMode !== 0 && mcat.splitError.length > 0
+                    }
+                    ActionButton {
+                        ui: page.ui
+                        Layout.fillWidth: true
+                        visible: page.manual
+                        enabled: !page.mcat.busy
+                        text: page.mcat.android ? "Выбрать приложение…" : "Выбрать EXE…"
+                        onClicked: page.ui.dialogs.chooseSplitApp()
+                    }
+                    SectionNote {
+                        ui: page.ui
+                        visible: page.manual && text.length > 0
+                        color: "#FFB4AB"
+                        text: page.mcat.splitError
+                    }
+                    Repeater {
+                        model: page.manual ? page.mcat.splitApps : []
+                        delegate: RowLayout {
+                            id: appRow
+                            required property string modelData
+                            required property int index
                             Layout.fillWidth: true
-                            color: "#ffb4ab"
-                            text: mcat.splitError
-                        }
-                        Repeater {
-                            model: mcat.splitMode === 0 ? [] : mcat.splitApps
-                            delegate: RowLayout {
-                                required property string modelData
-                                required property int index
-                                Layout.fillWidth: true
-                                Small { ui: page.ui; text: modelData; Layout.fillWidth: true; wrapMode: Text.WrapAnywhere }
-                                ActionButton { ui: page.ui; text: "Удалить"; enabled: !mcat.busy; onClicked: mcat.removeSplitApp(index) }
+                            SectionNote {
+                                ui: page.ui
+                                wrapMode: Text.WrapAnywhere
+                                text: appRow.modelData
+                            }
+                            ActionButton {
+                                ui: page.ui
+                                text: "Удалить"
+                                Accessible.name: "Удалить " + appRow.modelData
+                                enabled: !page.mcat.busy
+                                onClicked: page.mcat.removeSplitApp(appRow.index)
                             }
                         }
                     }
                 }
-        Item { Layout.preferredHeight: 12 }
+            }
+            ColumnLayout {
+                Layout.fillWidth: true
+                Layout.preferredWidth: 1
+                Layout.alignment: Qt.AlignTop
+                spacing: 14
+                SectionPanel {
+                    ui: page.ui
+                    heading: "Диагностика соединения"
+                    SectionNote {
+                        ui: page.ui
+                        text: page.mcat.status
+                        color: page.ui.statusColor
+                        font.pixelSize: 15
+                        font.weight: Font.DemiBold
+                    }
+                    SectionNote { ui: page.ui; visible: text.length > 0; text: page.mcat.healthDetails }
+                    Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: page.ui.outline }
+                    SectionNote {
+                        ui: page.ui
+                        text: "Задержка HTTPS: " + (page.mcat.probeLatencyMs >= 0 ? page.mcat.probeLatencyMs + " мс" : "—")
+                    }
+                    SectionNote {
+                        ui: page.ui
+                        text: "Последний подтверждённый IP прокси: " + (page.mcat.online ? page.mcat.ip : "—")
+                    }
+                    ActionButton {
+                        ui: page.ui
+                        visible: page.mcat.busy
+                        Layout.fillWidth: true
+                        text: "Повторить HTTPS-проверку"
+                        onClicked: page.mcat.probe()
+                    }
+                    SectionNote {
+                        ui: page.ui
+                        text: "Проверка прокси не исключает утечки DNS или IPv6."
+                    }
+                    SectionNote {
+                        ui: page.ui
+                        visible: !page.mcat.android
+                        color: page.mcat.reconnectGuardActive ? "#FFD18D" : page.ui.muted
+                        text: page.mcat.reconnectGuardActive ? "Защита строгого TUN активна, пока работает MCAT."
+                            : "После закрытия MCAT трафик не блокируется."
+                    }
+                }
+                RouteChecks {
+                    ui: page.ui
+                    visible: !page.mcat.busy
+                    allProfiles: false
+                }
+                ActionButton {
+                    ui: page.ui
+                    Layout.fillWidth: true
+                    text: "Открыть настройки"
+                    onClicked: page.ui.navigate(4)
+                }
+            }
+        }
     }
 }

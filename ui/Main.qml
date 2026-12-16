@@ -2,14 +2,13 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtCore
-import QtQuick.Layouts
 import "ConnectionQuality.js" as Quality
 
 ApplicationWindow {
     id: win
     visible: true
     width: (mcat.android || qmlSmokeMobile) ? 440 : 1000
-    height: mcat.android ? 780 : 780
+    height: 780
     minimumWidth: (mcat.android || qmlSmokeMobile) ? 0 : 520
     minimumHeight: mcat.android ? 0 : 580
     title: "MCAT " + Qt.application.version
@@ -17,8 +16,15 @@ ApplicationWindow {
     Material.theme: Material.Dark
     Material.accent: appearance.accentColor
     property color panel: appearance.panelColor
-    property color muted: "#B5A9CE"
-    property color outline: Qt.lighter(appearance.panelColor, 1.35)
+    readonly property color muted: "#C3BBD9"
+    readonly property color outline: Qt.tint(panel, "#25FFFFFF")
+    readonly property color chrome: Qt.darker(appearance.backgroundColor, 1.12)
+    readonly property color selection: Qt.tint(panel, Qt.alpha(appearance.accentColor, 0.32))
+    readonly property color statusColor: mcat.online ? "#73E5AC"
+        : mcat.reconnectGuardActive || mcat.busy ? "#FFD18D" : muted
+    readonly property string connectionStatus: mcat.online ? "Подключено"
+        : mcat.reconnectGuardActive ? "Трафик вне VPN заблокирован"
+        : mcat.busy ? "Соединение не подтверждено" : "Отключено"
     readonly property color connectionColor: Quality.color(mcat.online, mcat.probeLatencyMs)
     readonly property var sections: ["Главная", "Профили", "Маршрутизация", "Подписки", "Настройки", "Журнал"]
     readonly property var navigationIcons: ["home", "layers", "route", "key", "settings", "journal"]
@@ -37,15 +43,9 @@ ApplicationWindow {
     Material.foreground: "#F5F3FF"
     background: Rectangle {
         gradient: Gradient {
-            GradientStop {
-                position: 0; color: appearance.backgroundColor
-            }
-            GradientStop {
-                position: 0.47; color: Qt.tint(appearance.backgroundColor, Qt.rgba(appearance.accentColor.r, appearance.accentColor.g, appearance.accentColor.b, 0.13))
-            }
-            GradientStop {
-                position: 1; color: appearance.backgroundColor
-            }
+            GradientStop { position: 0; color: win.appearance.backgroundColor }
+            GradientStop { position: 0.47; color: Qt.tint(win.appearance.backgroundColor, Qt.alpha(win.appearance.accentColor, 0.07)) }
+            GradientStop { position: 1; color: win.appearance.backgroundColor }
         }
     }
     Settings {
@@ -89,14 +89,6 @@ ApplicationWindow {
         anchors.fill: parent
         sourceComponent: (win.backend.android || qmlSmokeMobile) ? androidLayout : windowsLayout
     }
-    Component {
-        id: windowsLayout; WindowsShell {
-            ui: win
-        }
-    }
-    Component {
-        id: androidLayout; AndroidShell {
-            ui: win
-        }
-    }
+    Component { id: windowsLayout; WindowsShell { ui: win } }
+    Component { id: androidLayout; AndroidShell { ui: win } }
 }

@@ -21,7 +21,7 @@ ScrollView {
             Layout.fillWidth: true
             Layout.leftMargin: page.inset; Layout.rightMargin: page.inset
             Layout.topMargin: 8
-            Layout.preferredHeight: page.mobile ? (page.shortWindow ? 182 : 224) : (page.shortWindow ? 148 : 188)
+            Layout.preferredHeight: page.mobile ? (page.shortWindow ? 126 : 158) : (page.shortWindow ? 148 : 188)
             Image {
                 anchors.fill: parent
                 source: "qrc:/mcat/world-dots.png"
@@ -44,37 +44,23 @@ ScrollView {
                     c.fillStyle=g; c.fillRect(0,0,width,height)
                 }
             }
-            ColumnLayout {
+            Mascot {
+                ui: page.ui
                 anchors.centerIn: parent
-                spacing: 1
-                Mascot {
-                    ui: page.ui
-                    Layout.alignment: Qt.AlignHCenter
-                    Layout.preferredHeight: page.mobile ? (page.shortWindow ? 128 : 158) : (page.shortWindow ? 138 : 178)
-                    Layout.preferredWidth: Layout.preferredHeight * 1.10
-
-                }
-                Label { visible: page.mobile; text: "MCAT"; color: "#F5F3FF"; font.pixelSize: 26; font.bold: true; font.letterSpacing: 4; Layout.alignment: Qt.AlignHCenter }
-                Label { visible: page.mobile; text: "—  V P N  —"; color: "#B794F6"; font.pixelSize: 11; Layout.alignment: Qt.AlignHCenter }
+                height: parent.height - 10
+                width: height * 1.1
             }
         }
-        RowLayout {
-            Layout.alignment: Qt.AlignHCenter
-            spacing: 8
-            Rectangle {
-                visible: mcat.online
-                width: 18; height: 18; radius: 9; color: "#22C55E"
-                Label { anchors.centerIn: parent; text: "✓"; color: "#12261B"; font.bold: true; font.pixelSize: 13 }
-            }
-            Label {
-                text: mcat.online ? "Подключено"
-                    : mcat.reconnectGuardActive ? "Трафик вне VPN заблокирован"
-                    : mcat.busy ? "Соединение не подтверждено" : "Отключено"
-                color: mcat.online ? "#22C55E" : "#EF4444"
-                font.pixelSize: page.mobile ? 22 : 24; font.weight: Font.DemiBold
-                wrapMode: Text.Wrap; horizontalAlignment: Text.AlignHCenter
-                Layout.maximumWidth: Math.max(100, page.availableWidth - 60)
-            }
+        Label {
+            text: page.ui.connectionStatus
+            color: page.ui.statusColor
+            font.pixelSize: page.mobile ? 22 : 24
+            font.weight: Font.DemiBold
+            wrapMode: Text.Wrap
+            horizontalAlignment: Text.AlignHCenter
+            Layout.fillWidth: true
+            Layout.leftMargin: page.inset
+            Layout.rightMargin: page.inset
         }
         Small {
             ui:page.ui; visible:mcat.profileStorageLocked
@@ -88,7 +74,7 @@ ScrollView {
         PowerButton { ui: page.ui; Layout.alignment: Qt.AlignHCenter; Layout.preferredWidth: 156; Layout.preferredHeight: 156 }
         Small {
             ui: page.ui; text: Quality.description(mcat.online,mcat.probeLatencyMs)
-            color: ui.connectionColor; Layout.fillWidth: true; horizontalAlignment: Text.AlignHCenter
+            color: mcat.online ? ui.connectionColor : ui.muted; Layout.fillWidth: true; horizontalAlignment: Text.AlignHCenter
             Layout.leftMargin: page.inset; Layout.rightMargin: page.inset
         }
         Small {
@@ -133,12 +119,12 @@ ScrollView {
             Layout.fillWidth:true; Layout.leftMargin:page.inset; Layout.rightMargin:page.inset
             columns:page.wide ? 2 : 1; columnSpacing:8; rowSpacing:8
             Card {
-                ui:page.ui; Layout.preferredWidth:1; implicitHeight:56
-                McatSwitch { anchors.fill:parent; anchors.margins:8; ui:page.ui; text:"Российские сервисы напрямую"; checked:mcat.autoRuSplit; enabled:!mcat.busy; onToggled:mcat.autoRuSplit=checked }
+                ui:page.ui; Layout.preferredWidth:1; implicitHeight:splitSwitch.implicitHeight + 20
+                McatSwitch { id:splitSwitch; anchors.fill:parent; anchors.margins:10; ui:page.ui; text:"Российские сервисы напрямую"; checked:mcat.autoRuSplit; enabled:!mcat.busy; onToggled:mcat.autoRuSplit=checked }
             }
             Card {
-                ui:page.ui; Layout.preferredWidth:1; implicitHeight:56
-                McatSwitch { anchors.fill:parent; anchors.margins:8; ui:page.ui; text:"Автопереподключение"; checked:mcat.autoReconnect; enabled:!mcat.busy; onToggled:mcat.autoReconnect=checked }
+                ui:page.ui; Layout.preferredWidth:1; implicitHeight:retrySwitch.implicitHeight + 20
+                McatSwitch { id:retrySwitch; anchors.fill:parent; anchors.margins:10; ui:page.ui; text:"Автопереподключение"; checked:mcat.autoReconnect; enabled:!mcat.busy; onToggled:mcat.autoReconnect=checked }
             }
         }
         // Secondary controls remain accessible, without crowding the hero.

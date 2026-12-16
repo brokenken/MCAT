@@ -5,6 +5,20 @@ namespace mcat
     inline constexpr int maxRecoveryAttempts = 6;
     inline constexpr int healthFailureLimit = 3;
     inline constexpr long long stableOnlineMs = 60000;
+    enum class ProbeAction
+    {
+        Wait,
+        KeepTunnel,
+        RestartProxy
+    };
+    // These checks go through the local HTTP proxy, not the TUN packet path.
+    // Report once per failure streak. Core, listener and WFP failures are handled separately by Engine.
+    inline constexpr ProbeAction recordProbeFailure(bool tun, int& failures)
+    {
+        if (failures >= healthFailureLimit || ++failures < healthFailureLimit)
+            return ProbeAction::Wait;
+        return tun ? ProbeAction::KeepTunnel : ProbeAction::RestartProxy;
+    }
     inline constexpr int retryDelaySeconds(int attempt)
     {
         if (attempt < 0)

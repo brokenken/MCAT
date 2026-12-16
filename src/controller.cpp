@@ -157,8 +157,13 @@ Controller::Controller(QObject* p) : QObject(p)
             [this]
             {
 #ifndef Q_OS_ANDROID
-                if (desiredConnection && coreWasReady && opt.autoReconnect &&
-                    ++failedChecks >= mcat::healthFailureLimit && !retrying)
+                if (!desiredConnection || !coreWasReady || !opt.autoReconnect || retrying ||
+                    engine.state() != Engine::Degraded)
+                    return;
+                const auto action = mcat::recordProbeFailure(opt.mode == "tun", failedChecks);
+                if (action == mcat::ProbeAction::KeepTunnel)
+                    append("TUN: HTTPS-проверки через прокси не прошли. Продолжаем проверки без перезапуска Xray.");
+                else if (action == mcat::ProbeAction::RestartProxy)
                 {
                     retrying = true;
                     engine.stop();
