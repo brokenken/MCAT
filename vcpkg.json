@@ -1,6 +1,6 @@
 {
   "name": "mcat",
-  "version": "4.6.3",
+  "version": "4.6.4",
   "builtin-baseline": "fcc4cf956b3f4f1064e562dedfec708ab0cb6868",
   "dependencies": [
     "qtdeclarative",
